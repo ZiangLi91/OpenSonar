@@ -87,3 +87,7 @@
 
 - 海底 170–250 kHz 反向散射实测：https://core.ac.uk/download/215540684.pdf
 - 鱼的目标强度（含 Love 1971 公式）：https://www.fao.org/4/x5818e/x5818e06.htm
+
+## 许可证
+
+[Apache License 2.0](LICENSE)。
