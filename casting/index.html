@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>智能刹车试抛台</title>
+<meta name="claude:search" content="中文的抛投模拟台：选一颗饵、定靶子距离，抛一竿，看渔轮只凭转速怎么刹车让饵落到靶上。画面是清晨湖面的侧视图，下面有转速、刹车、风阻学习和模拟成绩的图表。也叫水滴轮智能刹车模拟器、抛投落点计算器。">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;600;900&display=swap">
+<link rel="stylesheet" href="style.css"></head><body>
+<header><h1>智能刹车试抛台</h1><p>渔轮只读自己的转速，边飞边算，把饵刹到靶子上。这里全是模拟，没有真渔轮，也没有真实抛投数据。</p></header>
+<section id="stage"><svg id="scene" role="img" aria-label="湖面侧视图：钓手、饵的飞行路线、靶子和历次落点"></svg>
+<div id="verdict" aria-live="polite"></div></section>
+<section id="desk">
+  <div id="modes" role="radiogroup" aria-label="刹车方式"></div>
+  <div class="go"><button id="cast">抛一竿</button><button id="five" class="quiet">连抛 5 竿</button><button id="clear" class="quiet">忘掉这颗饵</button></div>
+  <div id="knobs"></div>
+  <p id="hint"></p>
+</section>
+<main>
+  <section class="two">
+    <div><h2>这一竿里，渔轮在干什么</h2><div id="legend"></div><svg id="flight"></svg><p id="readout">在图上滑动，看每一刻的数值。</p></div>
+    <div><h2>越抛越懂这颗饵</h2><p>渔轮从转速变慢的快慢反推风阻。竖线是它的把握范围。</p><svg id="learn"></svg><p id="drag"></p></div>
+  </section>
+  <section><h2 id="scoreTitle">成绩</h2><p id="scoreNote"></p><div id="score"></div><p id="scoreMore"></p></section>
+  <section class="two">
+    <div><h2>它是怎么算的</h2><ol>
+      <li><b>出手。</b>磁铁计数换成出线长度和速度。线越放越少，半径变小也算进去。</li>
+      <li><b>边飞边认。</b>每 0.06 秒重新估一次出手速度、角度和风阻，预测落点。</li>
+      <li><b>先防炸线。</b>饵被风拖慢时，线杯也要跟着慢，这是刹车的下限。</li>
+      <li><b>再对靶子。</b>飞过头多少，就加多少刹车。前半程略留余地，因为刹车只能减，不能加。</li>
+      <li><b>落水后记住。</b>更新这颗饵的风阻和你平时的出手角度。</li></ol></div>
+    <div><h2>别当真的地方</h2><ul>
+      <li>饵的风阻、刹车最大力度、手抖幅度都是假设值，没有量过实物。</li>
+      <li>线杯尺寸来自 OpenSpool 的默认值，也不是实物。</li>
+      <li>假设知道风，误差约每秒 0.5 米。真用时要有风速计，或者人来报。</li>
+      <li>空中的线有弧度，出线比实际距离长，所以智能刹车平均会落得稍近。用卷尺量几次真实落点可以校正，这一步还没做。</li>
+      <li>假设线沿着饵飞过的路走。高抛时线可能被拉直，出线会更短，50° 的抛投可能差约 3 米，要靠实测才知道。</li>
+      <li>没算竿子回弹、侧风、线杯跳动，也没算落水那一下，还是要压拇指。</li>
+      <li>按目标距离刹车已有相近专利，做产品前要请律师看。</li></ul></div>
+  </section>
+</main>
+<script type="module" src="app.js"></script></body></html>
