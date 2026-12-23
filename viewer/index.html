@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>水下声呐重建</title>
+<meta name="claude:search" content="Interactive 3D viewer of a pond bottom rebuilt from simulated sonar echoes, in Chinese. Drag to orbit, play the swimming fish, and switch between what the sonar worked out and the true bottom. Dark teal underwater look with test scores below. Also called OpenSonar viewer, underwater mapping prototype, fish finder demo.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#07282f;--deep:#041b21;--ink:#eaf6f4;--soft:#a9cbcb;--line:#1f4d55;--fish:#ff7a59}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;overflow-x:clip}
+#stage{position:relative;height:min(86vh,820px);min-height:520px;background:var(--deep);overflow:hidden}
+canvas{display:block;width:100%;height:100%;touch-action:pan-y;cursor:grab}canvas:active{cursor:grabbing}
+header{position:absolute;inset:0 0 auto;padding:20px max(5vw,16px);pointer-events:none}
+h1{font-size:clamp(30px,4.6vw,46px);line-height:1.1;margin:0 0 6px;font-weight:700}
+header p{margin:0;max-width:34em;color:var(--soft)}
+#wait{position:absolute;inset:45% 0 auto;text-align:center;color:var(--soft)}
+#bar{position:absolute;inset:auto 0 0;padding:14px max(5vw,16px) 18px;display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;background:#041b21cc}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+button{font:inherit;font-weight:500;color:var(--ink);background:#0c3941;border:0;min-height:44px;padding:0 14px;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}#play,#angler{border:1px solid var(--line);border-radius:8px}
+button[aria-pressed=true]{background:var(--ink);color:#07282f}
+button:focus-visible,input:focus-visible{outline:3px solid var(--fish);outline-offset:-3px}
+#time{flex:1 1 140px;min-height:44px;accent-color:var(--fish)}
+#key{display:flex;flex-wrap:wrap;gap:4px 16px;width:100%;font-size:14px;color:var(--soft)}
+#key i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+section{padding:clamp(32px,5vw,64px) max(5vw,16px)}.in{max-width:1240px;margin:auto}
+h2{font-size:clamp(24px,3vw,32px);line-height:1.2;margin:0 0 18px}
+.nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:26px 32px}
+.nums b{display:block;font-size:44px;line-height:1.1;font-weight:700}.nums span{color:var(--soft)}
+#hw{background:var(--deep)}.row{display:grid;grid-template-columns:minmax(0,11em) minmax(0,1fr) 5em;gap:4px 14px;align-items:center;margin:10px 0}
+.row div{background:#0c3941;height:22px;border-radius:4px;overflow:hidden}.row div i{display:block;height:100%;background:#6fc3c4}.row.main div i{background:var(--fish)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:32px 48px}h3{margin:0 0 4px;font-size:18px}
+li{margin:8px 0}ul{padding-left:1.2em;margin:0}.note{color:var(--soft);max-width:46em}
+</style></head><body>
+<div id="stage"><canvas id="c" aria-label="水底三维模型，可拖动旋转"></canvas>
+<header><h1>水下声呐重建</h1><p id="lead">5 个浮标，只靠回声算出来的水底。回声来自模拟，不是真实水域。</p></header>
+<div id="wait">正在载入模型…</div>
+<div id="bar">
+<div class="seg" id="mode"><button id="m-sonar" aria-pressed="true">声呐算出来的</button><button id="m-truth" aria-pressed="false">真实水底</button></div>
+<button id="play">暂停</button><input id="time" type="range" min="0" max="99" value="60" step="0.05" aria-label="时间"><button id="angler">站在岸边看</button>
+<div id="key"></div></div></div>
+<section><div class="in"><h2>拿 8 个没见过的模拟水塘考它</h2><div class="nums">
+<div><b>7 厘米</b><span>水底高低的平均误差。如果只猜一个平均水深，误差是 40 厘米。</span></div>
+<div><b>87%</b><span>底质认对的比例，分泥、沙、碎石硬底、大石头、树枝五类。</span></div>
+<div><b>55%</b><span>鱼被看见的时间比例。看见时位置平均差约 9 厘米，几乎没有假鱼。</span></div>
+<div><b>51%</b><span>树枝格子认对的比例。它是五类里最弱的，有时会被当成石头。</span></div>
+</div></div></section>
+<section id="hw"><div class="in"><h2>浮标里要放小阵列，单探头不够用</h2><div class="two"><div><h3>水底误差，越短越好</h3><div class="row main"><span>5 个浮标，8×8 阵列</span><div><i style="width:17%"></i></div><span>7 厘米</span></div><div class="row"><span>3 个浮标，8×8 阵列</span><div><i style="width:25%"></i></div><span>11 厘米</span></div><div class="row"><span>5 个浮标，4×4 阵列</span><div><i style="width:37%"></i></div><span>16 厘米</span></div><div class="row"><span>5 个浮标，单探头</span><div><i style="width:65%"></i></div><span>27 厘米</span></div><div class="row"><span>1 个浮标，8×8 阵列</span><div><i style="width:99%"></i></div><span>42 厘米</span></div></div><div><h3>鱼被看见的时间，越长越好</h3><div class="row main"><span>5 个浮标，8×8 阵列</span><div><i style="width:92%"></i></div><span>55 %</span></div><div class="row"><span>3 个浮标，8×8 阵列</span><div><i style="width:75%"></i></div><span>45 %</span></div><div class="row"><span>1 个浮标，8×8 阵列</span><div><i style="width:47%"></i></div><span>28 %</span></div><div class="row"><span>5 个浮标，4×4 阵列</span><div><i style="width:28%"></i></div><span>17 %</span></div><p class="note">单探头听不出方向，这一版没有给它做找鱼。5 个 8×8 浮标考了 8 个水塘，其他配置各考了 6 个。</p></div></div></div></section>
+<section><div class="in two"><div><h2>哪里会失灵</h2><ul>
+<li>离底不到半米的鱼基本看不见，只有 6% 的时间能抓到。水底的回声把它盖住了。</li>
+<li>两条鱼靠得比 60 厘米近，会被当成一条。</li>
+<li>树枝时好时坏。细枝或离浮标远的，可能整堆漏掉。</li>
+<li>停着完全不动的鱼会被当成水底的一部分。</li></ul></div>
+<div><h2>这些数字的前提</h2><ul>
+<li>所有回声都是按声学规律模拟的，真水里通常会更差。</li>
+<li>已经算进去：浮标晃动和漂移、位置误差约 2 厘米、角度误差约 0.5 度、声速误差、噪声、水底二次回声。</li>
+<li>还没算进去：波浪反射、气泡、水草。</li>
+<li>泥底和湿木头的回声强度是估计值，底质识别要用真实回声重新训练。</li></ul></div></div></section>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i);
+const COL=['#6b4a35','#d9b77a','#8f9ba0','#4d5f78','#c8752f'],NAME=['泥底','沙底','碎石硬底','大石头','树枝'];
+$('key').innerHTML=NAME.map((n,i)=>`<span><i style="background:${COL[i]}"></i>${n}</span>`).join('')+'<span><i style="background:#ff7a59"></i>鱼</span><span><i style="background:#fff"></i>浮标</span>';
+const init=S=>{
+ $('wait').remove();
+ const R=new THREE.WebGLRenderer({canvas:$('c'),antialias:true,preserveDrawingBuffer:!!window.TEST});
+ R.setPixelRatio(Math.min(devicePixelRatio,2));R.setClearColor(0x041b21);
+ const sc=new THREE.Scene();sc.fog=new THREE.Fog(0x041b21,16,34);
+ const cam=new THREE.PerspectiveCamera(42,1,.1,80);
+ sc.add(new THREE.HemisphereLight(0xcff5f0,0x20342f,.75));
+ const sun=new THREE.DirectionalLight(0xffffff,.75);sun.position.set(-6,10,4);sc.add(sun);
+ // scene uses y up: (x, y, z) in metres -> (x, z, -y)
+ const V=p=>new THREE.Vector3(p[0],p[2],-p[1]);
+ const col=COL.map(c=>new THREE.Color(c));
+ const bottom=(H,M,seen)=>{
+  const n=S.axis.length,k=S.class_axis.length,pos=[],cs=[],ix=[],c=new THREE.Color();
+  for(let i=0;i<n;i++)for(let j=0;j<n;j++){
+   pos.push(S.axis[i],H[i][j],-S.axis[j]);
+   // blend cell colours so that the map does not look like tiles
+   const f=a=>Math.max(0,Math.min(k-1.001,(a+S.half)/(2*S.half)*k-.5)),u=f(S.axis[i]),v=f(S.axis[j]),a=u|0,b=v|0,s=u-a,t=v-b;
+   c.setRGB(0,0,0);for(const[x,y,w]of[[a,b,(1-s)*(1-t)],[a+1,b,s*(1-t)],[a,b+1,(1-s)*t],[a+1,b+1,s*t]]){const m=M[x][y]===4?0:M[x][y];c.r+=col[m].r*w;c.g+=col[m].g*w;c.b+=col[m].b*w}
+   if(seen&&!seen[i][j])c.multiplyScalar(.45);cs.push(c.r,c.g,c.b);
+   if(i&&j){const q=i*n+j;ix.push(q-n-1,q-n,q,q-n-1,q,q-1)}}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('color',new THREE.Float32BufferAttribute(cs,3));g.setIndex(ix);g.computeVertexNormals();
+  const o=new THREE.Group();o.add(new THREE.Mesh(g,new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide})));
+  return o};
+ const dots=(P,size,color,op)=>{const m=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(size,1),new THREE.MeshLambertMaterial({color,transparent:op<1,opacity:op}),P.length),t=new THREE.Matrix4();P.forEach((p,i)=>{t.setPosition(V(p));m.setMatrixAt(i,t)});return m};
+ const fishGeo=()=>{const s=new THREE.Shape();s.moveTo(.5,0);s.bezierCurveTo(.25,.2,-.1,.17,-.3,.03);s.lineTo(-.5,.16);s.lineTo(-.44,0);s.lineTo(-.5,-.16);s.lineTo(-.3,-.03);s.bezierCurveTo(-.1,-.17,.25,-.2,.5,0);const g=new THREE.ExtrudeGeometry(s,{depth:.07,bevelEnabled:true,bevelSize:.03,bevelThickness:.05,bevelSegments:3,curveSegments:10});g.translate(0,0,-.035);return g}, FG=fishGeo();
+ const fishes=(L,color,len)=>L.map(f=>{const m=new THREE.Mesh(FG,new THREE.MeshLambertMaterial({color,emissive:color,emissiveIntensity:.35}));m.scale.setScalar(Math.max(.28,Math.min(.8,len(f)*1.25)));
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(3*24),3));const t=new THREE.Line(g,new THREE.LineBasicMaterial({color,transparent:true,opacity:.6}));t.frustumCulled=false;return{f,m,t,start:f.start||0}});
+ const A=bottom(S.sonar.bottom,S.sonar.material,S.sonar.bottom_seen),B=bottom(S.truth.bottom,S.truth.material);
+ const st=S.sonar.structure;
+ for(let k=0;k<5;k++){const P=st.filter(p=>p[3]===k);if(P.length)A.add(dots(P,k===4?.085:.06,COL[k===4?4:3],k===4?1:.7))}
+ B.add(dots(S.truth.branches,.03,COL[4],1));
+ const fa=fishes(S.sonar.fish,0xff7a59,f=>f.length_guess),fb=fishes(S.truth.fish,0xff7a59,f=>f.length);
+ fa.forEach(o=>A.add(o.m,o.t));fb.forEach(o=>B.add(o.m,o.t));sc.add(A,B);
+ const pods=new THREE.Group();S.sonar.pods.forEach(p=>{
+  const g=new THREE.Group(),b=new THREE.Mesh(new THREE.SphereGeometry(.14,20,14),new THREE.MeshLambertMaterial({color:0xffffff}));b.scale.y=.7;g.add(b);
+  const w=[0,1].map(()=>{const r=new THREE.Mesh(new THREE.SphereGeometry(1,40,12,0,Math.PI*2,Math.PI*.68,Math.PI*.32),new THREE.MeshBasicMaterial({color:0x9ff0ea,transparent:true,opacity:.1,side:THREE.DoubleSide,depthWrite:false}));g.add(r);return r});
+  g.userData=w;g.position.copy(V([p[0],p[1],0]));pods.add(g)});sc.add(pods);
+ const water=new THREE.Mesh(new THREE.PlaneGeometry(12,12),new THREE.MeshBasicMaterial({color:0x7fd6d6,transparent:true,opacity:.1,side:THREE.DoubleSide,depthWrite:false}));water.rotation.x=-Math.PI/2;sc.add(water);
+ const edge=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(12,12)),new THREE.LineBasicMaterial({color:0x7fd6d6,transparent:true,opacity:.6}));edge.rotation.x=-Math.PI/2;sc.add(edge);
+ let yaw=.7,pitch=.62,dist=17,tar=new THREE.Vector3(0,-3.1,0),shore=false,time=60,playing=!matchMedia('(prefers-reduced-motion:reduce)').matches,truth=false;
+ const at=(o,t)=>{const x=t-o.start,n=o.f.xyz.length;if(x<0||x>n-1)return null;const i=Math.min(x|0,n-2),s=x-i;return V(o.f.xyz[Math.max(i,0)]).lerp(V(o.f.xyz[Math.min(i+1,n-1)]),s)};
+ const draw=()=>{
+  const c=$('c'),w=c.clientWidth,h=c.clientHeight;if(c.width!==Math.round(w*R.getPixelRatio())||c.height!==Math.round(h*R.getPixelRatio()))R.setSize(w,h,false);
+  cam.aspect=w/h;cam.fov=w<h?56:42;cam.updateProjectionMatrix();
+  if(shore){cam.position.set(9.2*Math.sin(yaw),2.3,9.2*Math.cos(yaw));cam.lookAt(0,-2.6,0)}
+  else{const d=dist*(w<h?1.12:1);cam.position.set(tar.x+d*Math.cos(pitch)*Math.sin(yaw),tar.y+d*Math.sin(pitch),tar.z+d*Math.cos(pitch)*Math.cos(yaw));cam.lookAt(tar)}
+  A.visible=!truth;B.visible=truth;
+  for(const L of[fa,fb])for(const o of L){const p=at(o,time),q=at(o,time+.8)||p,b=at(o,time-.8)||p;o.m.visible=o.t.visible=!!p;if(!p)continue;
+   o.m.position.copy(p);const d=q.clone().sub(b);o.m.rotation.set(0,Math.atan2(-d.z,d.x)+.18*Math.sin(time*3),0);
+   const a=o.t.geometry.attributes.position;let last=p;for(let i=0;i<24;i++){const e=at(o,time-i*.7)||last;a.setXYZ(i,e.x,e.y,e.z);last=e}a.needsUpdate=true}
+  pods.children.forEach((g,i)=>g.userData.forEach((r,j)=>{const s=((time*.09+i*.2+j*.5)%1);r.scale.setScalar(.2+s*3);r.material.opacity=.16*(1-s)}));
+  $('time').value=time;R.render(sc,cam)};
+ let prev=0,dirty=true;const loop=t=>{const dt=Math.min(.1,(t-prev)/1000);prev=t;if(playing){time=(time+dt*S.frame_rate)%(S.n_frames-1);dirty=true}if(dirty){draw();dirty=false}requestAnimationFrame(loop)};
+ const redraw=()=>{dirty=true};addEventListener('resize',redraw);
+ const setPlay=v=>{playing=v;$('play').textContent=v?'暂停':'播放'};setPlay(playing);
+ $('play').onclick=()=>setPlay(!playing);$('time').oninput=e=>{setPlay(false);time=+e.target.value;redraw()};
+ const mode=v=>{truth=v;$('m-sonar').setAttribute('aria-pressed',!v);$('m-truth').setAttribute('aria-pressed',v);$('lead').textContent=v?'这是模拟器的标准答案，声呐程序看不到它。':'5 个浮标，只靠回声算出来的水底。回声来自模拟，不是真实水域。';redraw()};
+ $('m-sonar').onclick=()=>mode(false);$('m-truth').onclick=()=>mode(true);
+ $('angler').onclick=()=>{shore=!shore;$('angler').setAttribute('aria-pressed',shore);redraw()};
+ let drag=null;const c=$('c');c.onpointerdown=e=>{drag=[e.clientX,e.clientY];c.setPointerCapture(e.pointerId)};c.onpointerup=c.onpointercancel=()=>drag=null;
+ c.onpointermove=e=>{if(!drag)return;yaw-=(e.clientX-drag[0])*.006;pitch=Math.max(-.1,Math.min(1.5,pitch+(e.clientY-drag[1])*.005));drag=[e.clientX,e.clientY];redraw()};
+ c.addEventListener('wheel',e=>{if(!e.ctrlKey&&!e.shiftKey)return;e.preventDefault();dist=Math.max(7,Math.min(26,dist*(1+e.deltaY*.001)));redraw()},{passive:false});
+ if(window.TEST)window.show=(o)=>{setPlay(false);if('truth'in o)mode(o.truth);if('shore'in o)shore=o.shore;if('time'in o)time=o.time;draw()};else requestAnimationFrame(loop);
+};
+const xhr=new XMLHttpRequest();xhr.open('GET','scene.json');xhr.onprogress=e=>{const w=$('wait');if(w)w.textContent=`正在载入模型… ${Math.round(e.loaded/1024)} KB`};
+xhr.onload=()=>{try{init(JSON.parse(xhr.responseText))}catch(e){const w=$('wait');if(w)w.textContent='这台设备画不出 3D 画面。';console.error(e)}};xhr.onerror=()=>$('wait').textContent='模型没有载入成功，请刷新。';xhr.send();
+}
+</script></body></html>
