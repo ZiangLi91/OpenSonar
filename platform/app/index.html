@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>OpenSonar 钓鱼地图</title>
+<meta name="claude:search" content="手机上用的钓鱼 App 雏形：按勘探程度从红到绿标色的水域地图，出钓计时和渔获记录，江冠、河冠、塘冠排行，按上鱼概率推荐地点和饵，还有饵库。中文界面，地图铺满首屏，底部五个标签。水域和其他钓友都是虚构的演示数据。类似钓鱼日志加探险地图。">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>OpenSonar</h1>
+  <span id="demo">演示水域和钓友</span>
+  <b id="pts"></b>
+</header>
+<div id="nosave" role="alert" hidden>这个浏览器存不进数据，关掉页面后新记录会没。</div>
+<main id="view-map" class="mapview" hidden>
+  <canvas id="map" aria-label="水域地图，点一格看详情"></canvas>
+  <div class="maptop">
+    <div class="seg" id="layers"></div>
+    <div id="mapmsg" role="status"></div>
+  </div>
+  <div class="zoom"><button data-a="zin" aria-label="放大">+</button><button data-a="zout" aria-label="缩小">−</button></div>
+  <div class="mapfoot"><div id="legend"></div><button class="pri" id="survey" data-a="survey">模拟勘探</button></div>
+</main>
+<main id="view" hidden></main>
+<nav id="tabs" aria-label="主导航"></nav>
+<dialog id="sheet"><div id="sheetbody"></div></dialog>
+<div id="toast" popover="manual" role="status" aria-live="polite"></div>
+<script src="geo.js"></script>
+<script src="rules.js"></script>
+<script src="recommend.js"></script>
+<script src="demo.js"></script>
+<script src="store.js"></script>
+<script src="map.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
