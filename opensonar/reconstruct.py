@@ -15,7 +15,7 @@ from scipy.ndimage import maximum_filter, uniform_filter, uniform_filter1d, gaus
 from scipy.sparse.linalg import spsolve
 
 from .beamform import Beamformer
-from .config import SonarConfig
+from .config import SonarConfig, usable
 
 MAX_OFFSET = 0.12        # larger phase offsets mean "side lobe", not "main beam"
 
@@ -52,6 +52,8 @@ class Reconstructor:
 
     # ---------------------------------------------------------------- streaming
     def add(self, ping):
+        if not usable(ping):
+            return
         p = ping.pod
         self.ref.setdefault(p, ping.position.copy())
         S, Nu, Nv, Nl = self.bf(ping, self.ref[p])

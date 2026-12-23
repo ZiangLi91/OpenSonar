@@ -59,3 +59,8 @@ class Ping:
     data: np.ndarray         # complex64 (n_samples, n_elements), baseband
     position: np.ndarray     # (3,) pod position AS REPORTED, metres, z up, surface = 0
     rotation: np.ndarray     # (3,3) pod->world rotation AS REPORTED by the IMU
+
+
+def usable(ping):
+    """False for a ping without any signal or with broken numbers: a loose cable, not water."""
+    return bool(np.isfinite(ping.data).all() and ping.data.any())

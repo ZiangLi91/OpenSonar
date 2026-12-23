@@ -13,6 +13,7 @@ from scipy.spatial.transform import Rotation
 SIGMA_ANGLE = np.radians(5.0)     # how wrong the reported values may be (1 sigma)
 SIGMA_HEIGHT = 0.02               # pods float, so their height is known well
 CELL = 0.3                        # m
+MIN_SHARED = 20                   # cells seen by another pod too, below which nothing is changed
 RANGE = 2.2                       # slant range / depth beyond which echoes are ignored
 
 
@@ -25,6 +26,7 @@ def calibrate(clouds, positions, half, start=None, position_sigma=0.05, rounds=1
     """
     pods = sorted(clouds)
     n = int(round(2 * half / CELL))
+    cell = 2 * half / n                                  # a whole number of cells across
     x = {p: np.zeros(6) for p in pods}
     if start:
         for p in pods:
@@ -47,7 +49,7 @@ def calibrate(clouds, positions, half, start=None, position_sigma=0.05, rounds=1
             w = pts[p][1]
             ok = np.abs(P[:, :2]).max(1) < half - 1e-6
             P, w = P[ok], w[ok]
-            ij = ((P[:, :2] + half) / CELL).astype(int)
+            ij = ((P[:, :2] + half) / cell).astype(int)
             k = ij[:, 0] * n + ij[:, 1]
             z = _robust_mean(k, P[:, 2], w, n * n)
             maps.append(z)
@@ -59,7 +61,7 @@ def calibrate(clouds, positions, half, start=None, position_sigma=0.05, rounds=1
         have = np.isfinite(Z) & (np.array([m[2] for m in moved]) > 8)
         both = have.sum(0) >= 2
         mean = np.where(both, np.where(have, Z, 0).sum(0) / np.maximum(have.sum(0), 1), np.nan)
-        slope = _slope(mean.reshape(n, n))
+        slope = _slope(mean.reshape(n, n), cell)
         m6 = 6 * len(pods)
         A, b = np.zeros((m6, m6)), np.zeros(m6)
         cells = np.flatnonzero(both & np.isfinite(slope[0]))
@@ -86,6 +88,12 @@ def calibrate(clouds, positions, half, start=None, position_sigma=0.05, rounds=1
         old = np.concatenate([x[p] for p in pods])
         A += np.diag(np.tile(prior, len(pods)))
         b -= np.tile(prior, len(pods)) * old
+        # a pod that shares no ground with the others right now keeps what it had
+        for a in range(len(pods)):
+            if have[a, cells].sum() < MIN_SHARED:
+                own = slice(6 * a, 6 * a + 6)
+                A[own], A[:, own], b[own] = 0, 0, 0
+                A[own, own] = np.eye(6)
         step = np.linalg.solve(A, b)
         for a, p in enumerate(pods):
             x[p] = x[p] + step[6 * a:6 * a + 6]
@@ -107,12 +115,12 @@ def _robust_mean(k, z, w, n):
     return mean
 
 
-def _slope(z):
+def _slope(z, cell):
     """Smoothed slope; NaN where the neighbourhood is unknown."""
     from scipy.ndimage import gaussian_filter
     ok = np.isfinite(z)
     a = gaussian_filter(ok.astype(float), 1.2)
     s = gaussian_filter(np.where(ok, z, 0), 1.2) / np.maximum(a, 1e-3)
-    gx, gy = np.gradient(s, CELL)
+    gx, gy = np.gradient(s, cell)
     bad = a < .3
     return [np.where(bad, np.nan, g).ravel() for g in (gx, gy)]

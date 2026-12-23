@@ -4,8 +4,8 @@ First message   {"type": "hello", format, half, n, k, frame_rate, classes, note}
 Every frame     {"type": "frame", frame, t, fish, pods, silent, delay}
     fish    [[id, x, y, z, heard (0/1), length], ...]     metres, z up, water surface at 0
     pods    [[x, y], ...]
-    delay   s from the last echo of this frame to the finished picture
-About once per second a frame also carries the slow parts:
+    delay   s from the last echo of this frame to the finished picture (not yet sent or drawn)
+Every frame on a live screen, and about once per second in a recording, also carries:
     bottom      n * n heights in cm, row by row (x first), whole numbers
     seen        n * n characters, "1" = measured
     material    k * k digits, index into classes; absent until bottom types are known

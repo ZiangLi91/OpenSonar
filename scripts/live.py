@@ -68,7 +68,8 @@ def run(pings, a, send, paced):
         now = time.perf_counter()
         late = now - begin - due if paced else meter.ping(due, now - t)
         if view is not None:
-            send(message(view, late, slow=view.frame % 5 == 4))
+            # a screen gets the bottom with every frame, a recording once per second to stay small
+            send(message(view, late, slow=paced or view.frame % 5 == 4))
 
 
 class Hub:

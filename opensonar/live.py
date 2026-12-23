@@ -22,7 +22,7 @@ from scipy.ndimage import uniform_filter
 
 from . import classify
 from .calibrate import calibrate
-from .config import Ping
+from .config import Ping, usable
 from .reconstruct import (CANDIDATE, FISH_RATIO, BG_WINDOW, MAX_OFFSET, SMOOTH, Reconstruction,
                           Reconstructor, _unit)
 from .track import Tracker, length_from_ts
@@ -47,7 +47,7 @@ class View:
     structure: np.ndarray       # (m, 3)
     calibration: dict           # pod -> dict(tilt_deg, turn_deg, shift_m)
     pods: dict                  # pod -> corrected position
-    silent: list                # pods that sent nothing this frame
+    silent: list                # pods without a usable ping this frame, or ever
     surface_age: float = 0.0    # s, oldest pod contribution still waiting to be drawn
 
 
@@ -109,6 +109,8 @@ class LiveMapper(Reconstructor):
         self.moved = {}                      # pod -> pings for which it still counts as drifting
         self.tracker = Tracker(1 / cfg.frame_rate)
         self.pending, self.frame, self.t = {}, None, 0.0
+        self.drawn = None                    # last frame that was finished
+        self.anchor = None                   # height of each cell when it was last looked at
         n = int(round(2 * half / self.cell))
         self.axis = (np.arange(n) + .5) * self.cell - half
         self.h, self.known = None, np.zeros((n, n), bool)
@@ -139,12 +141,17 @@ class LiveMapper(Reconstructor):
     def add(self, ping):
         """Take one ping. Returns a View when the frame is complete, else None."""
         view = None
+        if self.drawn is not None and ping.frame <= self.drawn:
+            return None                                  # late or repeated, its frame was drawn
         if self.frame is not None and ping.frame != self.frame:
             if ping.frame < self.frame:
-                return None                              # too late, its frame was drawn
+                return None
             if self.pending:
                 view = self._close()                     # some pod stayed silent
-        self.frame, self.t = ping.frame, max(self.t, ping.t)
+        self.frame = ping.frame
+        if ping.pod in self.pending or not usable(ping):
+            return view
+        self.t = max(self.t, ping.t)
         self._hear(ping)
         if len(self.pending) == self.n_pods:
             view = self._close()
@@ -244,7 +251,13 @@ class LiveMapper(Reconstructor):
     def _close(self):
         heard, self.pending = self.pending, {}
         self.frames_done += 1
-        ready = [p for p in sorted(self.mean) if self.count[p] >= 3]
+        lost = 0 if self.drawn is None else self.frame - self.drawn - 1
+        for _ in range(min(lost, self.tracker.max_miss)):
+            self.tracker.step(self.frames_done, [])          # fish swim on during lost frames
+        self.drawn = self.frame
+        # only pods with news: a silent one would otherwise keep the others waiting for ever
+        ready = [p for p in sorted(self.mean) if self.count[p] >= 3
+                 and (p not in self.clouds or self.fresh[p] > self.clouds[p]["t"])]
         if ready:
             # refresh the echo clouds of the pods that have waited longest
             ready.sort(key=lambda p: self.clouds[p]["t"] if p in self.clouds else -1)
@@ -257,7 +270,7 @@ class LiveMapper(Reconstructor):
         return View(self.frame, self.t, self.h, self.known, fish, self.material, self.structure,
                     {p: _describe(c) for p, c in self.corr.items()},
                     {p: self.ref[p] + (self.corr[p][1] if p in self.corr else 0) for p in self.ref},
-                    [p for p in self.ref if p not in heard], max(waiting, default=0.))
+                    [p for p in range(self.n_pods) if p not in heard], max(waiting, default=0.))
 
     def _refresh(self, p):
         self.depth[p] = self._nadir_depth(self.mean[p][0])
@@ -272,6 +285,7 @@ class LiveMapper(Reconstructor):
                 return
             self.h = h if self.h is None else np.where(seen | ~self.known, h, self.h)
             self.known |= seen
+            self.anchor = self.h.ravel().copy()
             return
         k, z, w = self._votes(self.clouds)
         count = np.bincount(k, minlength=n * n)
@@ -280,15 +294,19 @@ class LiveMapper(Reconstructor):
             return
         w = w / np.median(mass[count > 5])
         h = self.h.ravel()
-        # cells nobody looks at any more hold on to their old height
-        hold = np.where(self.known.ravel(), HOLD, 1e-6)
+        # cells nobody looks at any more hold on to the height they had when last looked at
+        looked = (uniform_filter(count.reshape(n, n).astype(float), 5) > 6).ravel()
+        known = self.known.ravel()
+        hold = np.where(known, np.where(looked, HOLD, HOLD_UNSEEN), 1e-6)
+        keep = np.where(known & ~looked, self.anchor, h)
         for scale in (.2, .12):
             ww = w / (1 + ((z - h[k]) / scale) ** 2) ** 2
             m = np.bincount(k, ww, n * n) + hold
-            rhs = np.bincount(k, ww * z, n * n) + hold * self.h.ravel()
+            rhs = np.bincount(k, ww * z, n * n) + hold * keep
             h = _solve(self.LtL, m, rhs, h)
         self.h = h.reshape(n, n)
-        self.known = self.known | (uniform_filter(count.reshape(n, n).astype(float), 5) > 6)
+        self.anchor = np.where(looked | ~known, h, self.anchor)
+        self.known = (known | looked).reshape(n, n)
 
     def _extras(self):
         """Slower jobs, one per frame at most so that no single frame gets long."""
@@ -353,6 +371,7 @@ class LiveMapper(Reconstructor):
 
 
 HOLD = 0.03                  # weight of the old height against new echoes
+HOLD_UNSEEN = 3.0            # the same for ground that no pod sees at the moment
 FULL_SOLVE = (3, 10, 25)     # frames that solve the bottom from scratch, early on only
 SETTLED = 18                 # frames before the bottom is good enough to say what sticks out of it
 EXTRAS_EVERY = 12            # frames between two runs of the same slow job

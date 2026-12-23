@@ -18,6 +18,7 @@ from scipy.ndimage import gaussian_filter1d
 
 PROFILE, CONTINUOUS_START, GENERAL_REQUEST = 1300, 1400, 6
 BEAM_DEG = 25.0
+SHORT = .15                 # m of echo; a bottom under a 25 degree beam lasts longer in most cases
 EDGE = .95                  # of the peak; close to it because the strength scaling is undocumented
 
 
@@ -81,7 +82,12 @@ class PingReader:
                 del self.buf[:2]
                 continue
             if len(self.buf) < size + 10:
-                return out
+                later = self._good_packet_behind()
+                if later is None:
+                    return out
+                self.bad += 1                                # the length itself was damaged
+                del self.buf[:later]
+                continue
             packet = bytes(self.buf[:size + 10])
             if sum(packet[:-2]) & 0xFFFF != struct.unpack_from("<H", packet, size + 8)[0]:
                 self.bad += 1
@@ -92,6 +98,18 @@ class PingReader:
                 p = _decode(packet[8:-2])
                 if p is not None: out.append(p)
                 else: self.bad += 1
+
+    def _good_packet_behind(self):
+        """Start of a complete, undamaged packet after the one we are waiting for, or None."""
+        i = self.buf.find(b"BR", 2)
+        while 0 <= i <= len(self.buf) - 10:
+            size, = struct.unpack_from("<H", self.buf, i + 2)
+            end = i + 8 + size
+            if (size <= 4096 and end + 2 <= len(self.buf)
+                    and sum(self.buf[i:end]) & 0xFFFF == struct.unpack_from("<H", self.buf, end)[0]):
+                return i
+            i = self.buf.find(b"BR", i + 2)
+        return None
 
 
 def _decode(b):
@@ -129,7 +147,13 @@ def analyse(p: Profile, blind=0.35):
     starts, ends = runs[::2], runs[1::2]
     span = max(int(round(.4 / dr)), 1)
     weight = np.array([e[a:a + span].sum() for a in starts])
-    a, b = next((a, b) for a, b, w in zip(starts, ends, weight) if w > .5 * weight.max())
+    good = [(a, b) for a, b, w in zip(starts, ends, weight) if w > .5 * weight.max()]
+    a, b = good[0]
+    # a short echo followed by another good one is a fish, unless the other one sits at twice
+    # the depth: then it is the same bottom heard again via the surface
+    while len(good) > 1 and (b - a) * dr < SHORT and not 1.85 < r[good[1][0]] / r[a] < 2.2:
+        good.pop(0)
+        a, b = good[0]
     top = a + int(np.argmax(e[a:b]))
     # just before the peak. Half height would sit far down a log-scaled curve, too shallow
     k = top
@@ -163,6 +187,9 @@ class Hardness:
     def fit(self, readings, is_hard, steps=400):
         X = np.array([q.features for q in readings])
         y = np.asarray(is_hard, float)
+        # with a short range setting the second echo is never recorded: leave that number out
+        self.use = np.isfinite(X).any(0)
+        X = X[:, self.use]
         self.fill = np.nanmedian(X, 0)
         X = np.where(np.isfinite(X), X, self.fill)
         self.mean, self.std = X.mean(0), X.std(0) + 1e-9
@@ -180,7 +207,8 @@ class Hardness:
     def probability(self, reading):
         if self.w is None or not np.isfinite(reading.depth):
             return .5
-        x = np.where(np.isfinite(reading.features), reading.features, self.fill)
+        x = reading.features[self.use]
+        x = np.where(np.isfinite(x), x, self.fill)
         return float(1 / (1 + np.exp(-np.r_[(x - self.mean) / self.std, 1] @ self.w)))
 
     def label(self, p):

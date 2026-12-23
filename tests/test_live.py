@@ -1,4 +1,5 @@
 """Live mapping, self-calibration and the single-beam entry."""
+from dataclasses import replace
 import numpy as np
 import pytest
 
@@ -72,6 +73,63 @@ def test_late_ping_is_ignored(crooked):
     live = LiveMapper(CFG, 5)
     for p in crooked[2][:10]: live.add(p)
     assert live.add(crooked[2][0]) is None and live.frame == 1
+
+
+def test_silent_pods_do_not_block_the_working_ones(crooked):
+    live = LiveMapper(CFG, 5, self_calibrate=False)
+    for p in crooked[2]:
+        if p.pod < 2 or p.frame < 8: live.add(p)
+    assert all(live.t - live.clouds[p]["t"] < .7 for p in (0, 1))
+
+
+def test_dead_or_noisy_pod_is_survived(crooked):
+    rng = np.random.default_rng(0)
+    for kind in ("zeros", "nan", "noise"):
+        live, views = LiveMapper(CFG, 5), []
+        for p in crooked[2]:
+            if p.pod == 0:
+                d = np.zeros_like(p.data)
+                if kind == "nan": d = d + np.nan
+                if kind == "noise": d = (rng.normal(size=d.shape) * 1e4).astype(np.complex64)
+                p = replace(p, data=d)
+            v = live.add(p)
+            if v: views.append(v)
+        assert np.isfinite(views[-1].surface).all()
+        if kind != "noise": assert views[-1].silent == [0]
+
+
+def test_repeated_ping_gives_no_second_picture(crooked):
+    live = LiveMapper(CFG, 5)
+    views = [live.add(p) for p in crooked[2][:5]]
+    assert views[-1] is not None and live.add(crooked[2][4]) is None
+
+
+def test_unseen_ground_keeps_its_shape(session):
+    _, _, live, _ = session
+    import copy
+    m = copy.copy(live)
+    n = len(m.axis)
+    X, Y = np.meshgrid(m.axis, m.axis, indexing="ij")
+    bump = np.exp(-(X ** 2 + Y ** 2) / .3)
+    m.h = m.h + .3 * bump
+    m.anchor, m.known = m.h.ravel().copy(), np.ones((n, n), bool)
+    before = m.h.copy()
+    far = {p: {k: (v[np.hypot(*c["xyz"][:, :2].T) > 2.5] if k != "t" else v) for k, v in c.items()}
+           for p, c in live.clouds.items()}
+    m.clouds, m.frames_done = far, 100
+    for _ in range(30): m._improve()
+    assert np.abs(m.h - before)[bump > .3].max() < .04
+
+
+def test_calibration_without_shared_ground_changes_nothing(session):
+    _, _, live, _ = session
+    old = live.corr
+    raw = {p: live._cloud(p, live.depth[p]) for p in (1, 2)}
+    apart = {p: c | {"xyz": c["xyz"][(c["xyz"][:, 0] > 0) == (p == 1)], "q": c["q"][(c["xyz"][:, 0] > 0) == (p == 1)],
+                     "r": c["r"][(c["xyz"][:, 0] > 0) == (p == 1)]} for p, c in raw.items()}
+    new = calibrate(apart, live.ref, 5, old)                  # 5 m is not a whole number of cells
+    for p in (1, 2):
+        assert np.allclose(new[p][0], old[p][0], atol=1e-6)
 
 
 def test_messages_are_plain_json_and_complete(session):
@@ -158,3 +216,48 @@ def test_hardness_is_unsure_until_taught():
     assert m.add(0, 0, q) and not m.add(99, 0, q)
     z, seen = m.surface()
     assert abs(z[seen].mean() + 3.) < .1 and 0 < seen.mean() < .1
+
+
+def test_fish_above_a_thin_bottom_echo():
+    for thick in (.1, .3):
+        p = profile(3.)
+        p.strength[p.r > 3 + thick] = 5
+        assert abs(analyse(p).depth - 3.) < .1
+        p.strength[45:47] = 200              # 1.8 m; at exactly half the depth it could not be told apart
+        assert abs(analyse(p).depth - 3.) < .1
+
+
+def test_hardness_works_without_a_second_echo():
+    """Range 1.2 times the depth: the second echo is never recorded."""
+    rng, Q, y = np.random.default_rng(0), [], []
+    for i in range(12):
+        p = profile(3., length=3.6)
+        p.strength = np.clip(p.strength * (1. if i % 2 else .5) + rng.normal(0, 2, 200), 0, 255)
+        Q.append(analyse(p)); y.append(bool(i % 2))
+    h = Hardness().fit(Q, y)
+    assert [h.label(h.probability(q)) == "hard" for q in Q] == y
+
+
+def test_damaged_length_does_not_hold_back_good_packets():
+    bad = bytearray(encode_profile(profile())); bad[3] = 0x0E          # now claims about 3.8 kB
+    reader = PingReader()
+    assert [p.distance for p in reader.feed(bytes(bad) + encode_profile(profile(2.)))] == [2.]
+
+
+def test_damaged_packets_do_not_shift_the_spots(tmp_path):
+    import sys
+    from argparse import Namespace
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+    import ping2
+    wire, spots = b"", []
+    for i, d in enumerate((1., 2., 3., 4.)):
+        for k in range(5):
+            p = profile(d); p.number = 100 + 5 * i + k
+            b = bytearray(encode_profile(p))
+            if i < 2 and k < 2: b[90] ^= 0xFF
+            wire += bytes(b)
+        spots.append(f"{i} 0 {100 + 5 * i} {104 + 5 * i}")
+    (tmp_path / "a.bin").write_bytes(wire); (tmp_path / "a.txt").write_text("\n".join(spots))
+    m = ping2.from_file(Namespace(file=tmp_path / "a.bin", spots=tmp_path / "a.txt", out=tmp_path / "o" / "s.json"))
+    assert np.allclose([s[2] for s in m.spots], (1., 2., 3., 4.), atol=.06)
