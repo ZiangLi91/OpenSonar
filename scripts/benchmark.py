@@ -1,6 +1,7 @@
 """Score held-out ponds, for several hardware choices. Writes results/benchmark.json."""
 import os
 for v in ("NUMBA_NUM_THREADS", "OPENBLAS_NUM_THREADS"): os.environ.setdefault(v, "1")
+import hashlib
 import json
 import sys
 from multiprocessing import Pool
@@ -14,7 +15,9 @@ from opensonar.evaluate import score
 from opensonar.pipeline import simulate_and_reconstruct
 
 FRAMES = 100
-FIRST_SEED = 3000      # training uses 1000+, tuning used 1-8
+# training uses 1000+, tuning used 1-8; 3000-3015, 4000-4007 and 5000-5015 were scored on
+# while mistakes were still being fixed, so they are no longer unseen
+FIRST_SEED = 6000
 # name: (pods, elements per side, number of ponds). Every setup gets the same ponds, the
 # same fish and the same duration; compare setups on "first 8 ponds", not on "summary".
 RUNS = {
@@ -37,6 +40,16 @@ def one(job):
     return name, seed, score(w, rec)
 
 
+def version():
+    """Fingerprint of everything that influences a score."""
+    h = hashlib.sha256(repr((FRAMES, FIRST_SEED)).encode())
+    unused = {"live.py", "stream.py", "calibrate.py", "singlebeam.py"}       # not part of these runs
+    files = [f for f in sorted((ROOT / "opensonar").glob("*.py")) if f.name not in unused]
+    for f in files + [ROOT / "opensonar/bottom_model.pkl"]:
+        h.update(f.name.encode() + f.read_bytes())
+    return h.hexdigest()[:16]
+
+
 def summary(rows):
     out = {}
     for k in rows[0]:
@@ -54,11 +67,13 @@ if __name__ == "__main__":
     only = sys.argv[1] if len(sys.argv) > 1 else ""
     RUNS = {n: r for n, r in RUNS.items() if only in n}
     path = ROOT / "results/benchmark.json"
+    old = json.loads(path.read_text()) if only and path.exists() else {}
+    if old and old.get("version") != version():
+        sys.exit("results/benchmark.json comes from other code or another model; run without an argument")
     jobs = [(n, FIRST_SEED + i) for n, r in RUNS.items() for i in range(r[2])]
     with Pool(os.cpu_count()) as pool:
         res = pool.map(one, jobs, chunksize=1)
-    out = json.loads(path.read_text()) if only and path.exists() else {}
-    out |= {n: {"summary": summary([s for m, _, s in res if m == n]),
+    out = old | {"version": version()} | {n: {"summary": summary([s for m, _, s in res if m == n]),
                "first 8 ponds": summary([s for m, sd, s in res if m == n and sd < FIRST_SEED + 8]),
                "ponds": {sd: s for m, sd, s in res if m == n}} for n in RUNS}
     (ROOT / "results").mkdir(exist_ok=True)

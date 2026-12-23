@@ -6,3 +6,4 @@ results/training_cells.npz
 opensonar/bottom_model.pkl
 results/scene_*.json
 viewer/scene.json
+viewer/session.json

@@ -9,9 +9,9 @@ from . import classify
 WORLD_FRAMES = 100
 
 
-def reconstruct(pings, cfg, model=None):
-    """Echoes in, underwater model out. This is the call a real system would make."""
-    R = Reconstructor(cfg)
+def reconstruct(pings, cfg, model=None, n_frames=WORLD_FRAMES):
+    """A finished recording in, underwater model out. For live use see live.py."""
+    R = Reconstructor(cfg, chunk=min(max(n_frames // 5, 1), 10))
     for p in pings:
         R.add(p)
     rec = R.finish()
@@ -26,4 +26,4 @@ def simulate_and_reconstruct(seed, n_frames=100, n_pods=5, cfg=None, model=None,
     # always make the full scene, so that every setup and length sees the same fish
     world = make_world(seed, max(n_frames, WORLD_FRAMES), cfg.frame_rate)
     sim = Simulator(world, cfg, pod_layout(n_pods), seed, unfamiliar)
-    return world, reconstruct(sim.run(n_frames), cfg, model)
+    return world, reconstruct(sim.run(n_frames), cfg, model, n_frames)

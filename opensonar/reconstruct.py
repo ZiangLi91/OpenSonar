@@ -38,12 +38,15 @@ class Reconstruction:
 
 
 class Reconstructor:
-    def __init__(self, cfg: SonarConfig, half=6.0, cell=0.15, feat_cell=0.4, chunk=10):
+    def __init__(self, cfg: SonarConfig, half=6.0, cell=0.15, feat_cell=0.4, chunk=10, fast=False):
+        # chunk: frames per piece of the background median. A recording needs at least 5 pieces,
+        # or a fish stays part of the background it is compared with (pipeline.py sets this).
         self.cfg, self.half, self.chunk = cfg, half, chunk
         # whole number of cells across the scene
         self.cell = 2 * half / round(2 * half / cell)
         self.feat_cell = 2 * half / round(2 * half / feat_cell)
-        self.bf = Beamformer(cfg)
+        self.bf = Beamformer(cfg, fast=fast)
+        self.corr = {}          # pod -> (rotation, shift), from calibrate.py
         self.ref, self.sum, self.chunks, self.cand = {}, {}, {}, {}
         self.n_frames = 0
 
@@ -74,7 +77,7 @@ class Reconstructor:
         i, j, du, dv = i[ok], j[ok], du[ok], dv[ok]
         d = _unit(bf.dirs[i, 0] + du, bf.dirs[i, 1] + dv)
         self.cand[(ping.frame, ping.pod)] = dict(
-            i=i, j=j, s=s[i, j], ts=s[i, j] / bf.pattern(d), dir=d, r=bf.r[j], xyz=self.ref[ping.pod] + d * bf.r[j][:, None])
+            i=i, j=j, s=s[i, j], ts=s[i, j] * bf.peak_to_total / bf.pattern(d), dir=d, r=bf.r[j], xyz=self.ref[ping.pod] + d * bf.r[j][:, None])
 
     # ---------------------------------------------------------------- finishing
     def finish(self):
@@ -128,7 +131,16 @@ class Reconstructor:
         direct = ((1 - v ** 2) * du ** 2 + (1 - u ** 2) * dv ** 2 + 2 * u * v * du * dv) / (2 * cos ** 3)
         lift = np.clip(Nl[i, j] / S[i, j] / bf.spread_bias - direct, 0, .05)
         xyz = self.ref[p] + (d + lift[:, None] * [0, 0, 1]) * bf.r[j][:, None]
-        return dict(xyz=xyz, s=s / bf.pattern(d), q=q, d=d, r=bf.r[j])
+        cloud = dict(xyz=xyz, s=s / bf.pattern(d), q=q, d=d, r=bf.r[j])
+        return self._corrected(p, cloud, "d")
+
+    def _corrected(self, p, c, key):
+        """Apply this pod's calibration: turn its echoes about the pod, then shift them."""
+        if p in self.corr:
+            R, shift = self.corr[p]
+            c["xyz"] = (c["xyz"] - self.ref[p]) @ R.T + self.ref[p] + shift
+            c[key] = c[key] @ R.T
+        return c
 
     def _surface(self, clouds):
         n = int(round(2 * self.half / self.cell))
@@ -139,21 +151,15 @@ class Reconstructor:
             dep = np.array([self.ref[p][2] - self.depth[p] for p in sorted(clouds)])
             w = 1 / (np.hypot(X[..., None] - pos[:, 0], Y[..., None] - pos[:, 1]) ** 2 + .05)
             return (w * dep).sum(-1) / w.sum(-1), w.max(-1) > 1, axis
-        P = np.concatenate([c["xyz"] for c in clouds.values()])
-        q = np.concatenate([c["q"] for c in clouds.values()])
-        r = np.concatenate([c["r"] for c in clouds.values()])
-        ok = (q > .04) & (np.abs(P[:, :2]).max(1) < self.half - 1e-6)
-        P, w = P[ok], (q[ok] ** .5) / r[ok] ** 2
-        ix, iy = ((P[:, :2] + self.half) / self.cell).astype(int).T
-        k = ix * n + iy
+        k, z, w = self._votes(clouds)
         mass = np.bincount(k, w, n * n)
         count = np.bincount(k, minlength=n * n)
         # start from a weighted median per cell, filled in by smoothing
         has = count > 5
         if has.sum() < 0.05 * n * n:
             raise ValueError("not enough bottom echoes to build a surface")
-        order = np.lexsort((P[:, 2], k))
-        ks, zs, cw = k[order], P[order, 2], np.cumsum(w[order])
+        order = np.lexsort((z, k))
+        ks, zs, cw = k[order], z[order], np.cumsum(w[order])
         first = np.searchsorted(ks, np.arange(n * n))
         base = np.r_[0, cw][first]
         med = np.searchsorted(cw, base + .5 * mass)
@@ -162,21 +168,38 @@ class Reconstructor:
         h = (gaussian_filter(np.where(has, mass * z0, 0).reshape(n, n), 1.5) / (a + 1e-12)).ravel()
         h[a.ravel() < 1e-6] = np.median(z0[has])
         # robust smooth fit: points far from the surface lose their vote
-        D = sparse.diags([1., -2., 1.], [-1, 0, 1], shape=(n, n)).tolil()
-        D[0, :] = 0; D[-1, :] = 0
-        I = sparse.identity(n)
-        L = sparse.vstack([sparse.kron(D, I), sparse.kron(I, D)]).tocsr()
-        LtL = L.T @ L
+        LtL = self._bending(n)
         w = w / np.median(mass[has])
         for scale in (.5, .3, .2, .15, .12, .12):
-            e = P[:, 2] - h[k]
+            e = z - h[k]
             ww = w / (1 + (e / scale) ** 2) ** 2
             m = np.bincount(k, ww, n * n)
-            rhs = np.bincount(k, ww * P[:, 2], n * n)
+            rhs = np.bincount(k, ww * z, n * n)
             h = spsolve((sparse.diags(m) + SMOOTH * LtL + 1e-6 * sparse.identity(n * n)).tocsc(),
                         rhs + 1e-6 * h)
         seen = uniform_filter(count.reshape(n, n).astype(float), 5) > 6
         return h.reshape(n, n), seen, axis
+
+    def _votes(self, clouds):
+        """Cell index, height and weight of every echo that may be bottom."""
+        out = []
+        n = int(round(2 * self.half / self.cell))
+        for c in clouds.values():
+            P = c["xyz"]
+            ok = (c["q"] > .04) & (np.abs(P[:, 0]) < self.half - 1e-6) & (np.abs(P[:, 1]) < self.half - 1e-6)
+            P = P[ok]
+            ix, iy = ((P[:, :2] + self.half) / self.cell).astype(int).T
+            out.append((ix * n + iy, P[:, 2], c["q"][ok] ** .5 / c["r"][ok] ** 2))
+        return [np.concatenate(a) for a in zip(*out)]
+
+    @staticmethod
+    def _bending(n):
+        """Quadratic form that penalises curvature of an n x n surface."""
+        D = sparse.diags([1., -2., 1.], [-1, 0, 1], shape=(n, n)).tolil()
+        D[0, :] = 0; D[-1, :] = 0
+        I = sparse.identity(n)
+        L = sparse.vstack([sparse.kron(D, I), sparse.kron(I, D)]).tocsr()
+        return (L.T @ L).tocsr()
 
     def _height(self, h, x, y):
         n = len(h)
@@ -276,6 +299,7 @@ class Reconstructor:
                 if c is None or len(c["i"]) == 0:
                     dets.append(None); continue
                 ratio = c["s"] / (bg[p][c["i"], c["j"]] + 2.5e-10)
+                c = self._corrected(p, dict(c), "dir")
                 x = c["xyz"]
                 ok = ((ratio > FISH_RATIO) & (np.abs(x[:, :2]).max(1) < self.half) & (x[:, 2] < -.15)
                       & (x[:, 2] > self._height(rec.surface, x[:, 0], x[:, 1]) + .05))

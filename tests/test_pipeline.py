@@ -12,7 +12,8 @@ from opensonar.world import World, Fish, SAND, make_world
 PKG = Path(__file__).parents[1] / "opensonar"
 
 
-@pytest.mark.parametrize("name", ["beamform", "reconstruct", "track", "classify", "config"])
+@pytest.mark.parametrize("name", ["beamform", "reconstruct", "track", "classify", "config",
+                                  "calibrate", "live", "singlebeam", "stream"])
 def test_receiver_code_never_touches_the_answer_key(name):
     for node in ast.walk(ast.parse((PKG / f"{name}.py").read_text())):
         if isinstance(node, (ast.Import, ast.ImportFrom)):

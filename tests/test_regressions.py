@@ -87,7 +87,7 @@ def test_rejected_fish_candidate_leaves_its_neighbours():
                     ts=np.array([1e-4]), ratio=np.array([ratio]))
 
     pair = [det([.52, 0, -2.5], 38.), det([.52, 0, -2.5], 30.)]
-    blip = {k: np.concatenate([det([0, 0, -2.0], 39.)[k], pair[0][k]]) for k in pair[0]}
+    blip = {k: np.concatenate([det([.1, 0, -2.23], 39.)[k], pair[0][k]]) for k in pair[0]}
     # the blip is the loudest, stands alone and is too weak to count by itself
     assert len(R._fuse([blip, pair[1]])) == 1
 

@@ -85,8 +85,14 @@ def _visible(px, py, pz, pts, z, half, cell):
 
 
 class Simulator:
-    def __init__(self, world, cfg: SonarConfig, pods=None, seed=0, unfamiliar=0.0):
-        """unfamiliar: spread (dB) by which this pond's mud, sand, gravel and rock each
+    def __init__(self, world, cfg: SonarConfig, pods=None, seed=0, unfamiliar=0.0,
+                 mount_error=0.0, survey_error=0.02, wander=0.0, noise_seed=None):
+        """mount_error: fixed error of each pod's reported angles, degrees per axis.
+        survey_error: fixed error of its reported position, metres per horizontal axis.
+        wander: slow drift around the mooring point, metres (this one IS reported).
+        noise_seed: separate random stream for ping noise, so that several processes can
+        share the pings of one scene.
+        unfamiliar: spread (dB) by which this pond's mud, sand, gravel and rock each
         differ in echo strength from the standard table the classifier was trained on."""
         self.w, self.cfg = world, cfg
         self.rng = np.random.default_rng(seed + 10_000)
@@ -95,9 +101,15 @@ class Simulator:
         self.s45 = S45 + unfamiliar * np.random.default_rng(seed + 20_000).standard_normal(4)
         self._prepare_static()
         n = len(self.pods)
-        self.bias = self.rng.normal(0, .02, (n, 3)) * [1, 1, .5]   # constant survey error
+        self.bias = self.rng.normal(0, 1, (n, 3)) * [survey_error, survey_error, .01]
         self.phase = self.rng.uniform(0, 2 * np.pi, (n, 6))
         self.vis = {}
+        extra = np.random.default_rng(seed + 30_000)
+        self.mount = Rotation.from_rotvec(np.radians(extra.normal(0, 1, (n, 3)) * mount_error))
+        self.wander = wander
+        self.slow = extra.uniform(0, 2 * np.pi, (n, 2)), extra.uniform(150, 250, (n, 2))
+        if noise_seed is not None:
+            self.rng = np.random.default_rng(noise_seed)
 
     def _gauss(self, n):
         return (self.rng.standard_normal(n) + 1j * self.rng.standard_normal(n)) / np.sqrt(2)
@@ -129,6 +141,8 @@ class Simulator:
             self.pods[pod, 0] + .05 * np.sin(2 * np.pi * t / 9 + p[0]),
             self.pods[pod, 1] + .05 * np.sin(2 * np.pi * t / 11 + p[1]),
             .02 * np.sin(2 * np.pi * t / 1.7 + p[2])])
+        phase, period = self.slow[0][pod], self.slow[1][pod]
+        pos[:2] += self.wander * (np.sin(2 * np.pi * t / period + phase) - np.sin(phase))
         rot = Rotation.from_euler("xyz", [
             3 * np.sin(2 * np.pi * t / 1.9 + p[3]),
             3 * np.sin(2 * np.pi * t / 2.3 + p[4]),
@@ -140,9 +154,9 @@ class Simulator:
         # pods take turns inside one frame
         t = (frame + pod / len(self.pods)) / cfg.frame_rate
         pos, rot = self.pose(pod, t)
-        if pod not in self.vis:
-            self.vis[pod] = _visible(*pos, self.pts, w.z, w.half, w.cell)
-        vis = self.vis[pod]
+        if pod not in self.vis or np.linalg.norm(self.vis[pod][1] - pos) > .15:
+            self.vis[pod] = _visible(*pos, self.pts, w.z, w.half, w.cell), pos
+        vis = self.vis[pod][0]
 
         P, A, extra = [], [], []
         # --- bottom
@@ -212,10 +226,58 @@ class Simulator:
         x = x + nl * self._gauss(x.shape)
 
         rep_pos = pos + self.bias[pod] + rng.normal(0, .01, 3)
-        rep_rot = (Rotation.from_rotvec(np.radians(rng.normal(0, .5, 3))) * rot).as_matrix()
+        rep_rot = (Rotation.from_rotvec(np.radians(rng.normal(0, .5, 3))) * self.mount[pod] * rot).as_matrix()
         return Ping(pod, frame, t, x.astype(np.complex64), rep_pos, rep_rot)
 
     def run(self, n_frames):
         for f in range(n_frames):
             for p in range(len(self.pods)):
                 yield self.ping(p, f)
+
+
+def single_beam_profile(sim, x, y, rng, scan=8.0, points=200, beam_deg=25.0, pulse=1e-4,
+                        logarithmic=True, tilt_deg=3.0):
+    """What a Ping2-like sonar at the surface would return at (x, y): a Profile.
+
+    115 kHz, 25 degrees between the half-power points. How the real device turns echo power
+    into 0..255 is not documented; both a logarithmic and a linear version are offered.
+    """
+    from .singlebeam import Profile
+    w = sim.w
+    pos = np.array([x, y, 0.])
+    z0 = float(w.height_at(x, y))
+    near = np.hypot(sim.pts[:, 0] - x, sim.pts[:, 1] - y) < -1.2 * z0
+    P = np.concatenate([sim.pts[near], w.branches[:, :3]])
+    d = P - pos
+    r = np.linalg.norm(d, axis=1)
+    mat = sim.mat[near]
+    nb = near.sum()
+    cosi = np.clip(-(d[:nb] * sim.normal[near]).sum(1) / r[:nb], .02, 1)
+    th = np.degrees(np.arccos(cosi))
+    sb = (sim.s45[mat] + 20 * np.log10(cosi / np.cos(np.pi / 4))
+          + SPEC_DB[mat] * np.exp(-(th / SPEC_DEG[mat]) ** 2))
+    sigma = np.r_[10 ** (sb / 10) * sim.area[near], w.branches[:, 3]]
+    axis = np.array([*np.sin(np.radians(rng.normal(0, tilt_deg, 2))), -1.])
+    axis /= np.linalg.norm(axis)
+    off = np.degrees(np.arccos(np.clip(d @ axis / r, -1, 1)))
+    power = 10 ** (-.3 * 2 * (off / (beam_deg / 2)) ** 2)          # -3 dB each way at the edge
+    amp = np.sqrt(sigma * power) * np.exp(2j * np.pi * rng.random(len(r))) / r ** 2
+    sink = np.r_[sim.sink[near], np.zeros(len(w.branches))]
+    n = points * 8
+    out = np.zeros(n, complex)
+    np.add.at(out, np.minimum(((r + sink) / scan * n).astype(int), n - 1), amp * (r + sink < scan))
+    r3 = np.linalg.norm(d[:nb] + [0, 0, 2 * z0], axis=1)
+    m0 = w.material[tuple(np.clip(((pos[:2] + w.half) / w.cell).astype(int), 0, w.z.shape[0] - 1))]
+    far = (r[:nb] + r3) / 2
+    np.add.at(out, np.minimum((far / scan * n).astype(int), n - 1),
+              (far < scan) * 2 * REFLECT[m0] * amp[:nb] * r[:nb] / r3)
+    width = max(int(pulse * sim.c_true / 2 / scan * n), 1)
+    level = np.convolve(out, np.ones(width), "same")
+    level = level + 1e-5 * (rng.standard_normal(n) + 1j * rng.standard_normal(n))
+    level = np.sqrt((np.abs(level) ** 2).reshape(points, 8).mean(1))
+    if logarithmic:
+        data = np.clip((20 * np.log10(level + 1e-9) + 95) * 255 / 90, 0, 255)
+    else:
+        data = np.clip(level * 255 / .05, 0, 255)
+    c = sim.c_true / sim.cfg.c                                     # receiver assumes cfg.c
+    return Profile(np.floor(data), 0., scan / c, gain=2, pulse=pulse)
