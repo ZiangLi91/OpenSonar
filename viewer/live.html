@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>实时水下建模</title>
+<meta name="claude:search" content="Live 3D view, in Chinese, of a pond bottom appearing while simulated sonar echoes arrive. Watch the map grow from darkness, fish swim with trails, and the picture delay counted. Drag to orbit, replay or scrub. Also called OpenSonar live viewer, real-time underwater mapping, fish finder replay.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#07282f;--deep:#041b21;--ink:#eaf6f4;--soft:#a9cbcb;--line:#1f4d55;--fish:#ff7a59}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;overflow-x:clip}
+#stage{position:relative;height:min(86vh,820px);min-height:520px;background:var(--deep);overflow:hidden}
+canvas{display:block;width:100%;height:100%;touch-action:pan-y;cursor:grab}canvas:active{cursor:grabbing}
+header{position:absolute;inset:0 0 auto;padding:20px max(5vw,16px);pointer-events:none}
+h1{font-size:clamp(30px,4.6vw,46px);line-height:1.1;margin:0 0 6px;font-weight:700}
+header p{margin:0;max-width:34em;color:var(--soft)}
+#wait{position:absolute;inset:45% 0 auto;text-align:center;color:var(--soft)}
+#bar{position:absolute;inset:auto 0 0;padding:14px max(5vw,16px) 18px;display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;background:#041b21cc}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+button{font:inherit;font-weight:500;color:var(--ink);background:#0c3941;border:0;min-height:44px;padding:0 14px;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}#play,#angler{border:1px solid var(--line);border-radius:8px}
+button[aria-pressed=true]{background:var(--ink);color:#07282f}
+button:focus-visible,input:focus-visible{outline:3px solid var(--fish);outline-offset:-3px}
+#time{flex:1 1 140px;min-height:44px;accent-color:var(--fish)}
+#key{display:flex;flex-wrap:wrap;gap:4px 16px;width:100%;font-size:14px;color:var(--soft)}
+#key i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+#stat{display:flex;gap:10px 28px;flex-wrap:wrap;margin-top:12px}#stat b{display:block;font-size:24px;line-height:1.2;font-variant-numeric:tabular-nums}#stat span{font-size:14px;color:var(--soft)}
+#stage{height:100vh;height:100dvh;max-height:none}#time[hidden]{display:none}#again{border:1px solid var(--line);border-radius:8px}
+</style></head><body>
+<div id="stage"><canvas id="c" aria-label="水底三维模型，可拖动旋转"></canvas>
+<header><h1>实时水下建模</h1><p id="lead"></p>
+<div id="stat"><div><b id="s-t">0 秒</b><span>开机多久</span></div><div><b id="s-seen">0%</b><span>水底已探明</span></div><div><b id="s-fish">0 条</b><span>正在跟踪的鱼</span></div><div><b id="s-delay">0 秒</b><span>画面比回声晚</span></div></div></header>
+<div id="wait">正在载入…</div>
+<div id="bar"><button id="play">暂停</button><button id="again">从头看</button><input id="time" type="range" min="0" value="0" step="0.05" aria-label="时间"><button id="angler" aria-pressed="false">站在岸边看</button><div id="key"></div></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i),LIVE=new URLSearchParams(location.search).has('live');
+const COL=['#6b4a35','#d9b77a','#8f9ba0','#4d5f78','#c8752f'],NAME=['泥底','沙底','碎石硬底','大石头','树枝'];
+$('key').innerHTML=NAME.map((n,i)=>`<span><i style="background:${COL[i]}"></i>${n}</span>`).join('')+'<span><i style="background:#ff7a59"></i>鱼</span><span><i style="background:#fff"></i>浮标</span>';
+const make=H=>{
+ const {n,k,half}=H,R=new THREE.WebGLRenderer({canvas:$('c'),antialias:true,preserveDrawingBuffer:!!window.TEST});
+ R.setPixelRatio(Math.min(devicePixelRatio,2));R.setClearColor(0x041b21);
+ const sc=new THREE.Scene();sc.fog=new THREE.Fog(0x041b21,16,34);
+ const cam=new THREE.PerspectiveCamera(42,1,.1,80);
+ sc.add(new THREE.HemisphereLight(0xcff5f0,0x20342f,.75));
+ const sun=new THREE.DirectionalLight(0xffffff,.75);sun.position.set(-6,10,4);sc.add(sun);
+ const V=(x,y,z)=>new THREE.Vector3(x,z,-y),col=COL.map(c=>new THREE.Color(c)),dark=new THREE.Color(0x0a3038);
+ // bottom: heights and colours glide towards the newest values
+ const N=n*n,pos=new Float32Array(3*N),cs=new Float32Array(3*N),goal=new Float32Array(N).fill(-3),gc=new Float32Array(3*N),ix=[];
+ const ax=i=>(i+.5)*2*half/n-half;
+ for(let i=0;i<n;i++)for(let j=0;j<n;j++){const q=i*n+j;pos[3*q]=ax(i);pos[3*q+1]=-3;pos[3*q+2]=-ax(j);dark.toArray(cs,3*q);dark.toArray(gc,3*q);if(i&&j)ix.push(q-n-1,q-n,q,q-n-1,q,q-1)}
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));g.setAttribute('color',new THREE.BufferAttribute(cs,3));g.setIndex(ix);g.computeVertexNormals();
+ const ground=new THREE.Mesh(g,new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide}));ground.frustumCulled=false;sc.add(ground);
+ const MAXS=4000,stones=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(.075,1),new THREE.MeshLambertMaterial({color:0xffffff}),MAXS);stones.setColorAt(0,new THREE.Color());stones.count=0;stones.frustumCulled=false;sc.add(stones);
+ const mat4=new THREE.Matrix4(),c=new THREE.Color();
+ const slow=(m,jump)=>{
+  const M=m.material;
+  for(let i=0;i<n;i++)for(let j=0;j<n;j++){const q=i*n+j;goal[q]=m.bottom[q]/100;
+   if(m.seen[q]!=='1'){dark.toArray(gc,3*q);continue}
+   const f=a=>Math.max(0,Math.min(k-1.001,(a+half)/(2*half)*k-.5)),u=f(ax(i)),v=f(ax(j)),a=u|0,b=v|0,s=u-a,t=v-b;c.setRGB(0,0,0);
+   for(const[x,y,w]of[[a,b,(1-s)*(1-t)],[a+1,b,s*(1-t)],[a,b+1,(1-s)*t],[a+1,b+1,s*t]]){const l=M?+M[x*k+y]:-1,e=l<0?{r:.45,g:.55,b:.55}:col[l===4?0:l];c.r+=e.r*w;c.g+=e.g*w;c.b+=e.b*w}
+   c.toArray(gc,3*q)}
+  const S=m.structure;stones.count=Math.min(S.length,MAXS);
+  for(let i=0;i<stones.count;i++){const p=S[i];mat4.setPosition(V(...p));stones.setMatrixAt(i,mat4);
+   const x=Math.min(k-1,(p[0]+half)/(2*half)*k|0),y=Math.min(k-1,(p[1]+half)/(2*half)*k|0);stones.setColorAt(i,col[M&&M[x*k+y]==='4'?4:3])}
+  stones.instanceMatrix.needsUpdate=stones.instanceColor.needsUpdate=true;
+  $('s-seen').textContent=Math.round(100*[...m.seen].filter(a=>a==='1').length/N)+'%';if(jump)glide(1)};
+ const blank=()=>{goal.fill(-3);for(let q=0;q<N;q++)dark.toArray(gc,3*q);stones.count=0;$('s-seen').textContent='0%';glide(1)};
+ const glide=a=>{for(let q=0;q<N;q++){pos[3*q+1]+=(goal[q]-pos[3*q+1])*a}for(let q=0;q<3*N;q++)cs[q]+=(gc[q]-cs[q])*a;g.attributes.position.needsUpdate=g.attributes.color.needsUpdate=true;g.computeVertexNormals()};
+ const s=new THREE.Shape();s.moveTo(.5,0);s.bezierCurveTo(.25,.2,-.1,.17,-.3,.03);s.lineTo(-.5,.16);s.lineTo(-.44,0);s.lineTo(-.5,-.16);s.lineTo(-.3,-.03);s.bezierCurveTo(-.1,-.17,.25,-.2,.5,0);
+ const FG=new THREE.ExtrudeGeometry(s,{depth:.07,bevelEnabled:true,bevelSize:.03,bevelThickness:.05,bevelSegments:3,curveSegments:10});FG.translate(0,0,-.035);
+ const fish=new Map(),drop=id=>{const o=fish.get(id);sc.remove(o.m,o.t);o.m.material.dispose();o.t.geometry.dispose();o.t.material.dispose();fish.delete(id)};
+ const swim=(L,time)=>{                              // L: [id, x, y, z, heard, length]
+  const now=new Set(L.map(f=>f[0]));for(const id of [...fish.keys()])if(!now.has(id))drop(id);
+  for(const f of L){let o=fish.get(f[0]);const p=V(f[1],f[2],f[3]);
+   if(!o){o={m:new THREE.Mesh(FG,new THREE.MeshLambertMaterial({color:0xff7a59,emissive:0xff7a59,emissiveIntensity:.35,transparent:true})),trail:[],yaw:0};
+    const b=new THREE.BufferGeometry();b.setAttribute('position',new THREE.BufferAttribute(new Float32Array(120),3));o.t=new THREE.Line(b,new THREE.LineBasicMaterial({color:0xff7a59,transparent:true,opacity:.6}));o.t.frustumCulled=false;fish.set(f[0],o);sc.add(o.m,o.t)}
+   const z=o.trail[0];if(!z||z.p.distanceTo(p)>.06){o.trail.unshift({p:p.clone()});o.trail.length=Math.min(o.trail.length,39)}
+   const far=o.trail[Math.min(5,o.trail.length-1)].p,d=p.clone().sub(far);if(d.length()>.08)o.yaw=Math.atan2(-d.z,d.x);
+   o.m.position.copy(p);o.m.rotation.set(0,o.yaw+.18*Math.sin(time*3),0);o.m.scale.setScalar(Math.max(.28,Math.min(.9,f[5]*1.4)));o.m.material.opacity=f[4]?1:.45;
+   const a=o.t.geometry.attributes.position;for(let i=0;i<40;i++){const e=i?o.trail[Math.min(i-1,o.trail.length-1)].p:p;a.setXYZ(i,e.x,e.y,e.z)}a.needsUpdate=true}};
+ const pods=[];const float=L=>L.forEach((p,i)=>{if(!pods[i]){const q=new THREE.Group(),b=new THREE.Mesh(new THREE.SphereGeometry(.14,20,14),new THREE.MeshLambertMaterial({color:0xffffff}));b.scale.y=.7;q.add(b);
+   q.userData=[0,1].map(()=>{const r=new THREE.Mesh(new THREE.SphereGeometry(1,40,12,0,Math.PI*2,Math.PI*.68,Math.PI*.32),new THREE.MeshBasicMaterial({color:0x9ff0ea,transparent:true,side:THREE.DoubleSide,depthWrite:false}));q.add(r);return r});pods[i]=q;sc.add(q)}pods[i].position.copy(V(p[0],p[1],0))});
+ for(const o of[new THREE.Mesh(new THREE.PlaneGeometry(2*half,2*half),new THREE.MeshBasicMaterial({color:0x7fd6d6,transparent:true,opacity:.1,side:THREE.DoubleSide,depthWrite:false})),new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(2*half,2*half)),new THREE.LineBasicMaterial({color:0x7fd6d6,transparent:true,opacity:.6}))]){o.rotation.x=-Math.PI/2;sc.add(o)}
+ const view={yaw:.7,pitch:.62,dist:17,shore:false};
+ const draw=time=>{const e=$('c'),w=e.clientWidth,h=e.clientHeight;if(e.width!==Math.round(w*R.getPixelRatio())||e.height!==Math.round(h*R.getPixelRatio()))R.setSize(w,h,false);
+  cam.aspect=w/h;cam.fov=w<h?60:42;cam.updateProjectionMatrix();
+  if(view.shore){cam.position.set(9.2*Math.sin(view.yaw),2.3,9.2*Math.cos(view.yaw));cam.lookAt(0,-2.6,0)}
+  else{const d=view.dist*(w<h?1.2:1);cam.position.set(d*Math.cos(view.pitch)*Math.sin(view.yaw),-3.1+d*Math.sin(view.pitch),d*Math.cos(view.pitch)*Math.cos(view.yaw));cam.lookAt(0,-2.6,0)}
+  pods.forEach((q,i)=>q.userData.forEach((r,j)=>{const s=(time*.45+i*.2+j*.5)%1;r.scale.setScalar(.2+s*3);r.material.opacity=.16*(1-s)}));R.render(sc,cam)};
+ return{slow,blank,glide,swim,float,draw,view,clear:()=>{for(const id of [...fish.keys()])drop(id)}}};
+const status=m=>{$('s-t').textContent=m.t.toFixed(0)+' 秒';$('s-fish').textContent=m.fish.length+' 条';$('s-delay').textContent=m.delay.toFixed(2)+' 秒'};
+const mix=(a,b,s)=>a.fish.map(f=>{const h=b&&b.fish.find(q=>q[0]===f[0]);return h?[f[0],...[1,2,3].map(i=>f[i]+(h[i]-f[i])*s),f[4],f[5]]:f});
+const controls=(W,redraw)=>{
+ $('angler').onclick=()=>{W.view.shore=!W.view.shore;$('angler').setAttribute('aria-pressed',W.view.shore);redraw()};
+ let d=null;const c=$('c'),v=W.view;c.onpointerdown=e=>{d=[e.clientX,e.clientY];c.setPointerCapture(e.pointerId)};c.onpointerup=c.onpointercancel=()=>d=null;
+ c.onpointermove=e=>{if(!d)return;v.yaw-=(e.clientX-d[0])*.006;v.pitch=Math.max(-.1,Math.min(1.5,v.pitch+(e.clientY-d[1])*.005));d=[e.clientX,e.clientY];redraw()};
+ c.addEventListener('wheel',e=>{e.preventDefault();v.dist=Math.max(7,Math.min(26,v.dist*(1+e.deltaY*.001)));redraw()},{passive:false})};
+const replay=L=>{
+ const H=L[0],F=L.slice(1),W=make(H),rate=H.frame_rate,end=F.length-1;$('lead').textContent=H.note+'。';$('wait').remove();$('time').max=end;
+ let x=0,shown=-1,playing=!matchMedia('(prefers-reduced-motion:reduce)').matches,dirty=true;
+ const go=v=>{const f=Math.min(Math.floor(v),end),jump=f<shown||f>shown+10;
+  if(jump){let i=f;while(i>=0&&!F[i].bottom)i--;i<0?W.blank():W.slow(F[i],true);W.clear();for(let i=Math.max(0,f-40);i<f;i++)W.swim(F[i].fish,0)}
+  else for(let i=shown+1;i<=f;i++)if(F[i].bottom)W.slow(F[i]);
+  if(f!==shown){W.float(F[f].pods);status(F[f])}shown=f;x=v;W.swim(mix(F[f],F[f+1],v-f),v/rate);$('time').value=v;dirty=true};
+ const setPlay=v=>{playing=v;$('play').textContent=v?'暂停':'播放'};
+ $('play').onclick=()=>{if(!playing&&x>=end)go(0);setPlay(!playing)};$('again').onclick=()=>{go(0);setPlay(true)};$('time').oninput=e=>{setPlay(false);go(+e.target.value)};
+ controls(W,()=>dirty=true);addEventListener('resize',()=>dirty=true);W.blank();go(playing?0:end);setPlay(playing);
+ if(window.TEST){window.show=v=>{setPlay(false);go(v);W.glide(1);W.draw(v/rate)};window.V=W.view;return}
+ let prev=0;const loop=t=>{const dt=Math.min(.1,(t-prev)/1000);prev=t;if(playing){const v=x+dt*rate;if(v>=end){go(end);setPlay(false)}else go(v)}if(dirty||playing){W.glide(.12);W.draw(x/rate);dirty=false}requestAnimationFrame(loop)};requestAnimationFrame(loop)};
+const live=()=>{
+ let W=null,a=null,b=null,since=0,paused=false;for(const i of['time','again'])$(i).hidden=true;$('again').style.display='none';
+ $('play').onclick=()=>{paused=!paused;$('play').textContent=paused?'继续':'暂停'};
+ const es=new EventSource('stream');es.onerror=()=>{$('lead').textContent='和声呐程序断开了，正在重连。'};
+ es.onmessage=e=>{const m=JSON.parse(e.data);
+  if(m.type==='hello'){if(!W){W=make(m);controls(W,()=>{})}W.blank();W.clear();a=b=null;$('lead').textContent=m.note+'。';const w=$('wait');if(w)w.remove();return}
+  if(paused||!W)return;if(m.bottom)W.slow(m);a=b||m;b=m;since=performance.now();W.float(m.pods);status(m)};
+ const loop=()=>{if(W){if(a&&!paused)W.swim(mix(a,b,Math.min(1,(performance.now()-since)/200)),performance.now()/1000);W.glide(.12);W.draw(performance.now()/1000)}requestAnimationFrame(loop)};loop()};
+const fail=e=>{const w=$('wait');if(w)w.textContent='画面没有载入成功，请刷新。';console.error(e)};
+if(LIVE)live();else fetch('session.json').then(async r=>{const d=r.body.getReader(),p=[];let n=0;for(;;){const{done,value}=await d.read();if(done)break;p.push(value);n+=value.length;$('wait').textContent='正在载入… '+Math.round(n/1024)+' KB'}return JSON.parse(await new Blob(p).text())}).then(replay).catch(fail);
+}
+</script></body></html>

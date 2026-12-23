@@ -1,0 +1,143 @@
+{
+ "seconds": 600.0,
+ "pings": 15000,
+ "seed": 6200,
+ "one_core": true,
+ "mount_error_deg_per_axis": 3.5,
+ "wander_m": 1.0,
+ "fish_delay_s": {
+  "median": 0.065,
+  "p99": 0.205,
+  "max": 0.481
+ },
+ "bottom_delay_s": {
+  "median": 0.365,
+  "p99": 0.496,
+  "max": 0.733
+ },
+ "slowest_frame": {
+  "at_s": 4.8,
+  "wall_s": 0.483,
+  "processor_s": 0.472
+ },
+ "mean_bottom_error_m": 0.046,
+ "mean_fish_heard": 0.575,
+ "mean_false_fish_per_frame": 0.056,
+ "share_of_real_time": 0.697,
+ "fish_error_m": 0.069,
+ "angles_left_deg": {
+  "0": [
+   0.33,
+   0.5
+  ],
+  "1": [
+   0.49,
+   1.1
+  ],
+  "2": [
+   0.97,
+   -0.84
+  ],
+  "3": [
+   0.52,
+   -0.73
+  ],
+  "4": [
+   0.12,
+   0.73
+  ]
+ },
+ "passed": true,
+ "minutes": [
+  {
+   "minute": 1.0,
+   "bottom_error_m": 0.051,
+   "seen": 0.94,
+   "fish_heard": 0.504,
+   "false_fish_per_frame": 0.0,
+   "max_delay_s": 0.481,
+   "memory_mb": 485
+  },
+  {
+   "minute": 2.0,
+   "bottom_error_m": 0.053,
+   "seen": 0.98,
+   "fish_heard": 0.287,
+   "false_fish_per_frame": 0.09,
+   "max_delay_s": 0.234,
+   "memory_mb": 475
+  },
+  {
+   "minute": 3.0,
+   "bottom_error_m": 0.044,
+   "seen": 0.98,
+   "fish_heard": 0.527,
+   "false_fish_per_frame": 0.0,
+   "max_delay_s": 0.196,
+   "memory_mb": 483
+  },
+  {
+   "minute": 4.0,
+   "bottom_error_m": 0.05,
+   "seen": 0.98,
+   "fish_heard": 0.499,
+   "false_fish_per_frame": 0.0,
+   "max_delay_s": 0.196,
+   "memory_mb": 488
+  },
+  {
+   "minute": 5.0,
+   "bottom_error_m": 0.044,
+   "seen": 0.98,
+   "fish_heard": 0.611,
+   "false_fish_per_frame": 0.3,
+   "max_delay_s": 0.312,
+   "memory_mb": 489
+  },
+  {
+   "minute": 6.0,
+   "bottom_error_m": 0.041,
+   "seen": 0.99,
+   "fish_heard": 0.739,
+   "false_fish_per_frame": 0.053,
+   "max_delay_s": 0.196,
+   "memory_mb": 495
+  },
+  {
+   "minute": 7.0,
+   "bottom_error_m": 0.045,
+   "seen": 0.99,
+   "fish_heard": 0.703,
+   "false_fish_per_frame": 0.01,
+   "max_delay_s": 0.199,
+   "memory_mb": 495
+  },
+  {
+   "minute": 8.0,
+   "bottom_error_m": 0.048,
+   "seen": 0.99,
+   "fish_heard": 0.529,
+   "false_fish_per_frame": 0.043,
+   "max_delay_s": 0.233,
+   "memory_mb": 495
+  },
+  {
+   "minute": 9.0,
+   "bottom_error_m": 0.041,
+   "seen": 0.99,
+   "fish_heard": 0.587,
+   "false_fish_per_frame": 0.01,
+   "max_delay_s": 0.167,
+   "memory_mb": 495
+  },
+  {
+   "minute": 10.0,
+   "bottom_error_m": 0.045,
+   "seen": 0.99,
+   "fish_heard": 0.761,
+   "false_fish_per_frame": 0.05,
+   "max_delay_s": 0.22,
+   "memory_mb": 496
+  }
+ ]
+}

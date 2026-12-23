@@ -33,29 +33,53 @@ class _Track:
         self.frames.append(f); self.pos.append(self.x[:3].copy()); self.hit.append(det is not None)
 
 
-def track_fish(detections, dt, gate=16.0, max_miss=5, min_hits=6):
-    live, done = [], []
-    for f, dets in enumerate(detections):
-        for t in live: t.predict(dt)
+class Tracker:
+    """Feed it one frame of detections at a time; `live` holds the current tracks."""
+
+    def __init__(self, dt, gate=16.0, max_miss=5, min_hits=6):
+        self.dt, self.gate, self.max_miss, self.min_hits = dt, gate, max_miss, min_hits
+        self.live, self.next_id = [], 1
+
+    def step(self, f, dets):
+        """Returns the tracks that ended with this frame."""
+        live = self.live
+        for t in live: t.predict(self.dt)
         cost = np.full((len(live), len(dets)), 1e3)
         for i, t in enumerate(live):
             for j, d in enumerate(dets):
                 e = d["xyz"] - t.x[:3]
                 S = t.P[:3, :3] + d["cov"] + np.eye(3) * .05 ** 2
                 m = e @ np.linalg.solve(S, e)
-                if m < gate and e @ e < 1.0: cost[i, j] = m
+                if m < self.gate and e @ e < 1.0: cost[i, j] = m
         a, b = linear_sum_assignment(cost) if len(live) and len(dets) else ([], [])
         match = {i: j for i, j in zip(a, b) if cost[i, j] < 1e3}
         for i, t in enumerate(live): t.update(f, dets[match[i]] if i in match else None)
-        live += [_Track(f, d) for j, d in enumerate(dets) if j not in match.values()]
-        done += [t for t in live if t.miss >= max_miss]
-        live = [t for t in live if t.miss < max_miss]
-    out = []
-    for t in done + live:
+        for j, d in enumerate(dets):
+            if j not in match.values():
+                live.append(_Track(f, d))
+                live[-1].id = self.next_id
+                self.next_id += 1
+        ended = [t for t in live if t.miss >= self.max_miss]
+        self.live = [t for t in live if t.miss < self.max_miss]
+        return ended
+
+    def confirmed(self, t):
+        """Enough real echoes to call it a fish."""
         last = max(i for i, h in enumerate(t.hit) if h)
         hits = sum(t.hit)
-        if hits < min_hits or hits < .5 * (last + 1): continue
+        return hits >= self.min_hits and hits >= .5 * (last + 1)
+
+
+def track_fish(detections, dt, gate=16.0, max_miss=5, min_hits=6):
+    tr, done = Tracker(dt, gate, max_miss, min_hits), []
+    for f, dets in enumerate(detections):
+        done += tr.step(f, dets)
+    out = []
+    for t in done + tr.live:
+        if not tr.confirmed(t): continue
+        last = max(i for i, h in enumerate(t.hit) if h)
         out.append(dict(frames=np.array(t.frames[:last + 1]), xyz=np.array(t.pos[:last + 1]),
+                        hit=np.array(t.hit[:last + 1]),       # False = predicted, not heard
                         ts=float(10 * np.log10(np.mean(10 ** (np.array(t.ts) / 10))))))
     return out
 

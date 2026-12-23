@@ -26,7 +26,9 @@ def save(model, path=MODEL_PATH):
 
 def load(path=MODEL_PATH):
     with open(path, "rb") as f:
-        return pickle.load(f)
+        model = pickle.load(f)
+    model.n_jobs = 1           # small jobs: handing them to other cores takes longer than doing them
+    return model
 
 
 def apply(rec, model):

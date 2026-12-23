@@ -30,7 +30,8 @@ class SonarConfig:
 
     @property
     def n_samples(self):
-        return int(2 * self.max_range / self.c * self.fs)
+        """Record length: echoes from max_range must still arrive with their full chirp."""
+        return int((2 * self.max_range / self.c + self.pulse) * self.fs)
 
     def elements(self):
         """(n_el, 2) element positions in the pod's own x/y plane, metres."""
@@ -58,3 +59,8 @@ class Ping:
     data: np.ndarray         # complex64 (n_samples, n_elements), baseband
     position: np.ndarray     # (3,) pod position AS REPORTED, metres, z up, surface = 0
     rotation: np.ndarray     # (3,3) pod->world rotation AS REPORTED by the IMU
+
+
+def usable(ping):
+    """False for a ping without any signal or with broken numbers: a loose cable, not water."""
+    return bool(np.isfinite(ping.data).all() and ping.data.any())

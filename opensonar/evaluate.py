@@ -52,7 +52,8 @@ def score(world: World, rec, match=0.5):
 
     if world.fish:
         n = len(rec.detections)
-        hit = np.zeros((len(world.fish), n), bool)
+        hit = np.zeros((len(world.fish), n), bool)      # on a track, predicted frames included
+        heard = np.zeros_like(hit)                      # an echo was really detected
         h = np.zeros((len(world.fish), n)); err = []; false = 0
         owner = [dict() for _ in rec.tracks]
         for f in range(n):
@@ -66,11 +67,16 @@ def score(world: World, rec, match=0.5):
             good = D[i, j] < match
             false += len(act) - good.sum()
             hit[j[good], f] = True
+            for a, b in zip(i[good], j[good]):
+                t = act[a]
+                heard[b, f] = t["hit"][f - t["frames"][0]] if "hit" in t else True
             err += list(D[i, j][good])
         out.update(fish_time_visible=float(hit.mean()) if n else 0.0,
+                   fish_time_heard=float(heard.mean()) if n else 0.0,
                    fish_seen_at_all=float((hit.sum(1) >= 5).mean()) if n else 0.0,
                    fish_error=float(np.median(err)) if err else None,
+                   fish_error_p90=float(np.quantile(err, .9)) if err else None,
                    false_fish_per_frame=float(false / max(n, 1)),
-                   fish_by_height={f"{a}-{b}": [int(hit[(h >= a) & (h < b)].sum()), int(((h >= a) & (h < b)).sum())]
+                   fish_by_height={f"{a}-{b}": [int(heard[(h >= a) & (h < b)].sum()), int(((h >= a) & (h < b)).sum())]
                                    for a, b in ((0, .5), (.5, 1), (1, 1.5), (1.5, 9))})
     return out
