@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>手机水下透视</title>
+<meta name="claude:search" content="Phone X-ray view of a pond, in Chinese. Point the phone camera at water or a floor and see a sonar-built bottom, fish and suspected snags beneath the surface, bent by water refraction, with a casting target, landing marks and an alignment check. Without a camera it runs over a drawn lake that you drag to look around. Also called OpenSonar AR view, see-through water, fish finder overlay.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:dark;--panel:#06191ce0;--ink:#f3fbfa;--soft:#b5cfcd;--line:#ffffff2e;--hot:#ff4b33}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+html,body{height:100%;margin:0;overflow:hidden;background:#0b3036;color:var(--ink);font:16px/1.5 "Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif}
+#v,#c,#tags{position:fixed;inset:0;width:100%;height:100%}#v{object-fit:cover}#c{touch-action:none}#tags{pointer-events:none;overflow:hidden}
+#tags span{position:absolute;left:0;top:0;white-space:nowrap;font-size:14px;font-weight:500;padding:1px 8px;border-radius:5px;background:#06191cc9;will-change:transform}
+#tags .target{background:var(--hot);color:#fff;font-size:16px;font-weight:700}#tags .land,#tags .target{z-index:2}#tags .land{background:#fff;color:#06191c;font-weight:700}#tags .pod{background:none;text-shadow:0 0 4px #000,0 0 2px #000}
+button{font:inherit;font-weight:500;color:var(--ink);background:#ffffff1c;border:1px solid var(--line);border-radius:10px;min-height:46px;padding:0 12px;cursor:pointer;touch-action:manipulation}
+button[aria-pressed=true]{background:var(--ink);color:#06191c}button.go{background:var(--hot);border-color:var(--hot);color:#fff;font-weight:700}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #ffd84a;outline-offset:2px}
+#note{position:fixed;top:10px;left:10px;max-width:calc(100% - 20px);font-size:13px;background:#06191ca8;border-radius:6px;padding:3px 9px;pointer-events:none}
+#aim{position:fixed;left:50%;top:50%;width:44px;height:44px;margin:-22px;pointer-events:none;color:#fff;filter:drop-shadow(0 0 2px #000)}
+#bar,#ask{position:fixed;left:0;right:0;bottom:0;padding:10px 10px 14px;background:linear-gradient(#06191c00,#06191cd9 30%)}
+#key{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:13px;margin:18px 2px 8px;text-shadow:0 0 4px #000}#key i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px}
+#say{margin:0 2px 8px;font-weight:500;text-shadow:0 0 4px #000}
+.btns{display:grid;grid-template-columns:repeat(auto-fit,minmax(64px,1fr));gap:8px}.btns button{padding:0 4px}
+#ask{background:var(--panel);padding:14px 16px 18px}#ask p{margin:0 0 12px;font-size:17px;font-weight:500}#ask .btns{grid-template-columns:1fr 2fr}
+.sheet{position:fixed;inset:0;overflow:auto;display:grid;align-items:end;background:linear-gradient(#06191c00 12%,#06191ce8 52%)}
+.sheet>div{padding:24px max(20px,calc(50vw - 300px)) 28px}
+h1{font-size:clamp(34px,9vw,48px);line-height:1.08;margin:0 0 10px}h2{font-size:22px;line-height:1.25;margin:0 0 12px}.sheet p{margin:0 0 16px;color:var(--soft)}
+.big{display:grid;gap:10px}.big button{min-height:54px;font-size:17px}.big small{display:block;font-weight:400;font-size:14px}
+#set{background:var(--panel)}#set .big{margin-bottom:22px}.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0 0 6px}.sheet .tip{font-size:14px;margin-bottom:20px}
+label{display:flex;justify-content:space-between;font-weight:500}input[type=range]{width:100%;height:44px;accent-color:var(--hot);margin:0 0 8px}
+@media(min-width:760px){#bar .btns{max-width:620px}#ask{right:auto;left:16px;bottom:16px;width:440px;border-radius:14px}}
+</style></head><body>
+<video id="v" playsinline muted hidden></video>
+<canvas id="c" aria-label="水下透视画面，拖动可以转头看"></canvas>
+<div id="tags"></div>
+<div id="note">模拟回声算出的水底，不是你面前的真实水底</div>
+<svg id="aim" viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="2" hidden><circle cx="22" cy="22" r="9"/><path d="M22 2v10M22 32v10M2 22h10M32 22h10"/></svg>
+
+<div id="bar" hidden>
+<div id="key"><span><i style="background:#8d5f40"></i>偏软</span><span><i style="background:#dcc188"></i>偏硬</span><span><i style="background:#b06cff"></i>疑似障碍</span><span><i style="background:#8b9a99"></i>不确定</span><span><i style="background:#ffd23f"></i>鱼（画大了）</span></div>
+<div id="say" role="status"></div>
+<div class="btns"><button id="b-see" aria-pressed="true">透视</button><button id="b-bend" aria-pressed="true">折射</button><button id="b-next">换靶子</button><button id="b-land">记落点</button><button id="b-set">对准</button></div>
+</div>
+
+<div id="ask" hidden><p id="ask-text"></p><div class="btns"><button id="ask-no">取消</button><button id="ask-ok" class="go">对准了</button></div></div>
+
+<div class="sheet" id="start"><div>
+<h1>手机水下透视</h1>
+<p>举起手机对着水面，看见下面的水底、障碍和鱼。水面折射已经算进去。现在放的是一段 20 秒的模拟声呐数据。</p>
+<div class="big"><button class="go" id="go-cam">打开镜头<small>站着别走动，只转手机</small></button><button id="go-demo">不用镜头，先看演示<small>画出来的湖面，拖动转头</small></button></div>
+<p id="err" role="alert" style="margin:14px 0 0;color:#ffd0c8"></p>
+</div></div>
+
+<div class="sheet" id="set" hidden><div>
+<div id="set-cam">
+<h2>水塘放多大</h2>
+<div class="seg" id="size"><button data-k="1">1:1<br>12 米</button><button data-k="6">1:6<br>2 米</button><button data-k="20">1:20<br>60 厘米</button></div>
+<p class="tip" id="size-tip"></p>
+<h2>把画面对准水面</h2>
+<div class="big"><button class="go" id="s-near">随手放<small>点一下，水塘就从准星那里开始</small></button>
+<button id="s-two">用两个标记对准<small>准，手机高度也会自动算出来</small></button>
+<button id="s-check">考一下，看偏多少<small>再对一次标记，直接报误差</small></button>
+<button id="s-fov">校准镜头视角<small>画面边上对不齐时用，每台手机做一次</small></button></div>
+</div>
+<label for="height">手机离水面（或地面）多高<output id="height-out" for="height"></output></label><input id="height" type="range" min="0.3" max="5" step="0.05" value="1.5">
+<div class="big"><button id="s-close">回到画面</button></div>
+</div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="optics.js"></script>
+<script src="app.js"></script>
+</body></html>
