@@ -30,7 +30,8 @@ class SonarConfig:
 
     @property
     def n_samples(self):
-        return int(2 * self.max_range / self.c * self.fs)
+        """Record length: echoes from max_range must still arrive with their full chirp."""
+        return int((2 * self.max_range / self.c + self.pulse) * self.fs)
 
     def elements(self):
         """(n_el, 2) element positions in the pod's own x/y plane, metres."""

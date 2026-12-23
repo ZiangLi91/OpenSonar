@@ -56,6 +56,7 @@ def track_fish(detections, dt, gate=16.0, max_miss=5, min_hits=6):
         hits = sum(t.hit)
         if hits < min_hits or hits < .5 * (last + 1): continue
         out.append(dict(frames=np.array(t.frames[:last + 1]), xyz=np.array(t.pos[:last + 1]),
+                        hit=np.array(t.hit[:last + 1]),       # False = predicted, not heard
                         ts=float(10 * np.log10(np.mean(10 ** (np.array(t.ts) / 10))))))
     return out
 

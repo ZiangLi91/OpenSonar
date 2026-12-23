@@ -13,22 +13,27 @@ from opensonar.config import SonarConfig
 from opensonar.evaluate import score
 from opensonar.pipeline import simulate_and_reconstruct
 
-# name: (pods, elements per side, frames, number of ponds)
+FRAMES = 100
+FIRST_SEED = 3000      # training uses 1000+, tuning used 1-8
+# name: (pods, elements per side, number of ponds). Every setup gets the same ponds, the
+# same fish and the same duration; compare setups on "first 8 ponds", not on "summary".
 RUNS = {
-    "5 pods 8x8 (main)": (5, 8, 100, 8),
-    "3 pods 8x8": (3, 8, 60, 6),
-    "1 pod 8x8": (1, 8, 60, 6),
-    "5 pods 4x4": (5, 4, 60, 6),
-    "5 pods single element": (5, 1, 20, 6),
+    "5 pods 8x8 (main)": (5, 8, 16),
+    "5 pods 8x8, unfamiliar bottoms": (5, 8, 8),   # main setup, bottoms off by ~3 dB each
+    "3 pods 8x8": (3, 8, 8),
+    "1 pod 8x8": (1, 8, 8),
+    "5 pods 4x4": (5, 4, 8),
+    "5 pods single element": (5, 1, 8),
 }
 
 
 def one(job):
     name, seed = job
-    pods, side, frames, _ = RUNS[name]
+    pods, side, _ = RUNS[name]
     # the classifier is trained for the main layout only
-    model = classify.load() if name.endswith("(main)") else None
-    w, rec = simulate_and_reconstruct(seed, frames, pods, SonarConfig(n_side=side), model)
+    model = classify.load() if name.startswith("5 pods 8x8") else None
+    w, rec = simulate_and_reconstruct(seed, FRAMES, pods, SonarConfig(n_side=side), model,
+                                      unfamiliar=3.0 if "unfamiliar" in name else 0.0)
     return name, seed, score(w, rec)
 
 
@@ -45,11 +50,17 @@ def summary(rows):
 
 
 if __name__ == "__main__":
-    jobs = [(n, 2000 + i) for n, r in RUNS.items() for i in range(r[3])]
+    # optional argument: only run setups whose name contains it, and merge into the old file
+    only = sys.argv[1] if len(sys.argv) > 1 else ""
+    RUNS = {n: r for n, r in RUNS.items() if only in n}
+    path = ROOT / "results/benchmark.json"
+    jobs = [(n, FIRST_SEED + i) for n, r in RUNS.items() for i in range(r[2])]
     with Pool(os.cpu_count()) as pool:
         res = pool.map(one, jobs, chunksize=1)
-    out = {n: {"summary": summary([s for m, _, s in res if m == n]),
+    out = json.loads(path.read_text()) if only and path.exists() else {}
+    out |= {n: {"summary": summary([s for m, _, s in res if m == n]),
+               "first 8 ponds": summary([s for m, sd, s in res if m == n and sd < FIRST_SEED + 8]),
                "ponds": {sd: s for m, sd, s in res if m == n}} for n in RUNS}
     (ROOT / "results").mkdir(exist_ok=True)
-    (ROOT / "results/benchmark.json").write_text(json.dumps(out, indent=1))
-    for n in RUNS: print(n, json.dumps(out[n]["summary"]))
+    path.write_text(json.dumps(out, indent=1))
+    for n in RUNS: print(n, json.dumps(out[n]["summary"]), "\n   first 8:", json.dumps(out[n]["first 8 ponds"]))

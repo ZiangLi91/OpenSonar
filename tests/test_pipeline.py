@@ -34,7 +34,7 @@ def test_single_fish_is_found_where_it_is(xyz):
     sim = Simulator(_flat_world([fish]), cfg, pod_layout(1), seed=0)
     ping = sim.ping(0, 0)
     bf = Beamformer(cfg)
-    S, Nu, Nv = bf(ping)
+    S, Nu, Nv, _ = bf(ping)
     S = np.where((bf.r > .5) & (bf.r < 4.5), S, 0)
     i, j = np.unravel_index(S.argmax(), S.shape)
     u = bf.dirs[i, 0] + Nu[i, j] / S[i, j]

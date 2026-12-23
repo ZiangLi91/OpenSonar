@@ -6,6 +6,8 @@ from .track import track_fish
 from .world import make_world
 from . import classify
 
+WORLD_FRAMES = 100
+
 
 def reconstruct(pings, cfg, model=None):
     """Echoes in, underwater model out. This is the call a real system would make."""
@@ -19,8 +21,9 @@ def reconstruct(pings, cfg, model=None):
     return rec
 
 
-def simulate_and_reconstruct(seed, n_frames=100, n_pods=5, cfg=None, model=None):
+def simulate_and_reconstruct(seed, n_frames=100, n_pods=5, cfg=None, model=None, unfamiliar=0.0):
     cfg = cfg or SonarConfig()
-    world = make_world(seed, n_frames, cfg.frame_rate)
-    sim = Simulator(world, cfg, pod_layout(n_pods), seed)
+    # always make the full scene, so that every setup and length sees the same fish
+    world = make_world(seed, max(n_frames, WORLD_FRAMES), cfg.frame_rate)
+    sim = Simulator(world, cfg, pod_layout(n_pods), seed, unfamiliar)
     return world, reconstruct(sim.run(n_frames), cfg, model)

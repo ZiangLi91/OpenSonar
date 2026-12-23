@@ -39,8 +39,10 @@ class Reconstruction:
 
 class Reconstructor:
     def __init__(self, cfg: SonarConfig, half=6.0, cell=0.15, feat_cell=0.4, chunk=10):
-        self.cfg, self.half, self.cell = cfg, half, cell
-        self.feat_cell, self.chunk = feat_cell, chunk
+        self.cfg, self.half, self.chunk = cfg, half, chunk
+        # whole number of cells across the scene
+        self.cell = 2 * half / round(2 * half / cell)
+        self.feat_cell = 2 * half / round(2 * half / feat_cell)
         self.bf = Beamformer(cfg)
         self.ref, self.sum, self.chunks, self.cand = {}, {}, {}, {}
         self.n_frames = 0
@@ -49,10 +51,10 @@ class Reconstructor:
     def add(self, ping):
         p = ping.pod
         self.ref.setdefault(p, ping.position.copy())
-        S, Nu, Nv = self.bf(ping, self.ref[p])
+        S, Nu, Nv, Nl = self.bf(ping, self.ref[p])
         c = ping.frame // self.chunk
-        acc = self.sum.setdefault((p, c), [np.zeros_like(S), np.zeros_like(S), np.zeros_like(S), 0])
-        acc[0] += S; acc[1] += Nu; acc[2] += Nv; acc[3] += 1
+        acc = self.sum.setdefault((p, c), [np.zeros_like(S) for _ in range(4)] + [0])
+        acc[0] += S; acc[1] += Nu; acc[2] += Nv; acc[3] += Nl; acc[4] += 1
         self.n_frames = max(self.n_frames, ping.frame + 1)
         if self.cfg.n_side > 1:
             self._candidates(ping, S, Nu, Nv)
@@ -64,14 +66,15 @@ class Reconstructor:
         vol = np.zeros(bf.grid_shape + (S.shape[1],), np.float32)
         vol[bf.mask] = s
         peak = (maximum_filter(vol, (3, 3, 7))[bf.mask] == s)
-        peak &= (s > 10 ** -5.4) & (bf.r > 0.3) & (bf.r < 8.5)
+        peak &= (s > CANDIDATE) & (bf.r > 0.3) & (bf.r < 8.5)
         i, j = np.nonzero(peak)
         du, dv = Nu[i, j] / S[i, j], Nv[i, j] / S[i, j]
-        ok = np.hypot(du, dv) < MAX_OFFSET
+        lu, lv = bf.sideways(ping.position - self.ref[ping.pod])
+        ok = np.hypot(du - lu[i, j], dv - lv[i, j]) < MAX_OFFSET
         i, j, du, dv = i[ok], j[ok], du[ok], dv[ok]
         d = _unit(bf.dirs[i, 0] + du, bf.dirs[i, 1] + dv)
         self.cand[(ping.frame, ping.pod)] = dict(
-            i=i, j=j, s=s[i, j], dir=d, r=bf.r[j], xyz=self.ref[ping.pod] + d * bf.r[j][:, None])
+            i=i, j=j, s=s[i, j], ts=s[i, j] / bf.pattern(d), dir=d, r=bf.r[j], xyz=self.ref[ping.pod] + d * bf.r[j][:, None])
 
     # ---------------------------------------------------------------- finishing
     def finish(self):
@@ -80,7 +83,7 @@ class Reconstructor:
         for p in pods:
             cs = [v for (q, _), v in sorted(self.sum.items()) if q == p]
             # median over time chunks removes swimming fish from the static picture
-            self.mean[p] = [np.median([c[k] / c[3] for c in cs], axis=0) for k in range(3)]
+            self.mean[p] = [np.median([c[k] / c[4] for c in cs], axis=0) for k in range(4)]
         depth = {p: self._nadir_depth(self.mean[p][0]) for p in pods}
         self.depth = depth
         clouds = {p: self._cloud(p, depth[p]) for p in pods}
@@ -105,7 +108,7 @@ class Reconstructor:
 
     def _cloud(self, p, d0):
         bf = self.bf
-        S, Nu, Nv = self.mean[p]
+        S, Nu, Nv, Nl = self.mean[p]
         sin2 = bf.dirs[:, 0] ** 2 + bf.dirs[:, 1] ** 2
         # stop before the second bottom echo, which would look like a deeper bottom
         lim = np.minimum(1.75 * d0 / (1 - sin2) ** .25, 9.0)
@@ -113,14 +116,19 @@ class Reconstructor:
         W = np.where((bf.r > 0.35) & (bf.r < lim[:, None]), W, 0)
         i, j = np.nonzero(W > 0)
         s = S[i, j]
-        keep = s > 1e-9
+        keep = s > 2.5e-10
         i, j, s = i[keep], j[keep], s[keep]
         du, dv = Nu[i, j] / s, Nv[i, j] / s
         q = W[i, j] / W.max(1)[i]
         ok = np.hypot(du, dv) < MAX_OFFSET
         i, j, s, q, du, dv = i[ok], j[ok], s[ok], q[ok], du[ok], dv[ok]
         d = _unit(bf.dirs[i, 0] + du, bf.dirs[i, 1] + dv)
-        return dict(xyz=self.ref[p] + d * bf.r[j][:, None], s=s, q=q, d=d, r=bf.r[j])
+        # echoes spread over an arc: move their average point off the range sphere (beamform.py)
+        u, v, cos = bf.dirs[i, 0], bf.dirs[i, 1], -bf.dirs[i, 2]
+        direct = ((1 - v ** 2) * du ** 2 + (1 - u ** 2) * dv ** 2 + 2 * u * v * du * dv) / (2 * cos ** 3)
+        lift = np.clip(Nl[i, j] / S[i, j] / bf.spread_bias - direct, 0, .05)
+        xyz = self.ref[p] + (d + lift[:, None] * [0, 0, 1]) * bf.r[j][:, None]
+        return dict(xyz=xyz, s=s / bf.pattern(d), q=q, d=d, r=bf.r[j])
 
     def _surface(self, clouds):
         n = int(round(2 * self.half / self.cell))
@@ -141,17 +149,19 @@ class Reconstructor:
         mass = np.bincount(k, w, n * n)
         count = np.bincount(k, minlength=n * n)
         # start from a weighted median per cell, filled in by smoothing
+        has = count > 5
+        if has.sum() < 0.05 * n * n:
+            raise ValueError("not enough bottom echoes to build a surface")
         order = np.lexsort((P[:, 2], k))
         ks, zs, cw = k[order], P[order, 2], np.cumsum(w[order])
         first = np.searchsorted(ks, np.arange(n * n))
         base = np.r_[0, cw][first]
         med = np.searchsorted(cw, base + .5 * mass)
         z0 = zs[np.clip(med, 0, len(zs) - 1)]
-        has = count > 5
         a = gaussian_filter(np.where(has, mass, 0).reshape(n, n), 1.5)
         h = (gaussian_filter(np.where(has, mass * z0, 0).reshape(n, n), 1.5) / (a + 1e-12)).ravel()
         h[a.ravel() < 1e-6] = np.median(z0[has])
-        # robust smooth fit: points far from the surface lose their vote, more so above it
+        # robust smooth fit: points far from the surface lose their vote
         D = sparse.diags([1., -2., 1.], [-1, 0, 1], shape=(n, n)).tolil()
         D[0, :] = 0; D[-1, :] = 0
         I = sparse.identity(n)
@@ -160,8 +170,7 @@ class Reconstructor:
         w = w / np.median(mass[has])
         for scale in (.5, .3, .2, .15, .12, .12):
             e = P[:, 2] - h[k]
-            sc = np.where(e > 0, scale * UP, scale)
-            ww = w / (1 + (e / sc) ** 2) ** 2
+            ww = w / (1 + (e / scale) ** 2) ** 2
             m = np.bincount(k, ww, n * n)
             rhs = np.bincount(k, ww * P[:, 2], n * n)
             h = spsolve((sparse.diags(m) + SMOOTH * LtL + 1e-6 * sparse.identity(n * n)).tocsc(),
@@ -176,7 +185,8 @@ class Reconstructor:
         return h[i, j]
 
     def _structure(self, rec, clouds, vox=0.2):
-        n = int(round(2 * self.half / vox)); nz = int(6 / vox)
+        n, nz = int(round(2 * self.half / vox)), int(6 / vox)
+        vox_xy = 2 * self.half / n
         if self.cfg.n_side == 1:
             rec.struct_xyz, rec.struct_strength = np.zeros((0, 3)), np.zeros(0)
             return
@@ -186,7 +196,7 @@ class Reconstructor:
             ok = (np.abs(P[:, :2]).max(1) < self.half - 1e-6) & (P[:, 2] < -.2) & (P[:, 2] > -5.9)
             P, s = P[ok], c["s"][ok]
             m = P[:, 2] > self._height(rec.surface, P[:, 0], P[:, 1]) + .22
-            ijk = np.c_[((P[m, :2] + self.half) / vox).astype(int), (-P[m, 2] / vox).astype(int)]
+            ijk = np.c_[((P[m, :2] + self.half) / vox_xy).astype(int), (-P[m, 2] / vox).astype(int)]
             v = np.bincount(np.ravel_multi_index(ijk.T, (n, n, nz)), s[m], n * n * nz)
             vols.append(uniform_filter(v.reshape(n, n, nz), 3))
         vols = np.sort(np.array(vols), 0)
@@ -195,7 +205,7 @@ class Reconstructor:
         db = 10 * np.log10(agree + 1e-12)
         self.struct_db = db
         i, j, k = np.nonzero(db > STRUCT_DB)
-        rec.struct_xyz = np.c_[(i + .5) * vox - self.half, (j + .5) * vox - self.half, -(k + .5) * vox]
+        rec.struct_xyz = np.c_[(i + .5) * vox_xy - self.half, (j + .5) * vox_xy - self.half, -(k + .5) * vox]
         rec.struct_strength = db[i, j, k]
 
     def _features(self, rec, clouds):
@@ -258,14 +268,14 @@ class Reconstructor:
 
     # ---------------------------------------------------------------- fish
     def _fish(self, rec):
-        bg = {p: maximum_filter(uniform_filter1d(m[0], 3, axis=1), (1, 9)) for p, m in self.mean.items()}
+        bg = {p: maximum_filter(uniform_filter1d(m[0], 3, axis=1), (1, int(BG_WINDOW))) for p, m in self.mean.items()}
         for f in range(self.n_frames):
             dets = []
             for p in sorted(self.ref):
                 c = self.cand.get((f, p))
                 if c is None or len(c["i"]) == 0:
                     dets.append(None); continue
-                ratio = c["s"] / (bg[p][c["i"], c["j"]] + 1e-9)
+                ratio = c["s"] / (bg[p][c["i"], c["j"]] + 2.5e-10)
                 x = c["xyz"]
                 ok = ((ratio > FISH_RATIO) & (np.abs(x[:, :2]).max(1) < self.half) & (x[:, 2] < -.15)
                       & (x[:, 2] > self._height(rec.surface, x[:, 0], x[:, 1]) + .05))
@@ -281,7 +291,7 @@ class Reconstructor:
                 u = d["dir"][m]
                 s_r, s_t = .04, .05 * d["r"][m] / max(-u[2], .3) + .03
                 info = np.eye(3) / s_t ** 2 + np.outer(u, u) * (1 / s_r ** 2 - 1 / s_t ** 2)
-                items.append((a, d["xyz"][m], info, d["s"][m], d["ratio"][m]))
+                items.append((a, d["xyz"][m], info, d["ts"][m], d["ratio"][m]))
         items.sort(key=lambda t: -t[4])
         used, out = [False] * len(items), []
         for a in range(len(items)):
@@ -295,31 +305,35 @@ class Reconstructor:
                 for b in range(len(items)):
                     if used[b] or items[b][0] in taken: continue
                     e = items[b][1] - x
-                    if e @ e > 1.5: continue
+                    if e @ e > LINK ** 2: continue
                     m2 = e @ np.linalg.solve(C + np.linalg.inv(items[b][2]), e)
                     if m2 < bd: best, bd = b, m2
                 if best is None: break
                 J2 = J + items[best][2]
                 x = np.linalg.solve(J2, J @ x + items[best][2] @ items[best][1])
                 J = J2; group.append(best); taken.add(items[best][0])
+            # beyond the first bottom echo a fish drowns in bottom reverberation, so most
+            # fish are visible to ONE pod only; accept that if the contrast is high
+            if len(group) < 2 and items[a][4] <= SOLO_RATIO:
+                used[a] = True                         # drop it, but leave its neighbours alone
+                continue
             for g in group: used[g] = True
             # neighbouring beams and range side lobes repeat the same fish: absorb them
             for b in range(len(items)):
                 if not used[b] and np.sum((items[b][1] - x) ** 2) < MERGE ** 2: used[b] = True
-            # beyond the first bottom echo a fish drowns in bottom reverberation, so most
-            # fish are visible to ONE pod only; accept that if the contrast is high
-            if len(group) >= 2 or items[a][4] > SOLO_RATIO:
-                out.append(dict(xyz=x, ratio=items[a][4], cov=np.linalg.inv(J), n_pods=len(group),
-                                ts=10 * np.log10(np.mean([items[g][3] for g in group]))))
+            out.append(dict(xyz=x, ratio=items[a][4], cov=np.linalg.inv(J), n_pods=len(group),
+                            ts=10 * np.log10(np.mean([items[g][3] for g in group]))))
         return out
 
 
 FISH_RATIO = 12.0      # echo / static background, needed in every contributing pod
-SOLO_RATIO = 60.0      # same, when only one pod sees it
+BG_WINDOW = 5           # range bins (1.2 cm each) searched for the loudest background
+SOLO_RATIO = 40.0      # same, when only one pod sees it
+CANDIDATE = 10 ** -5.99  # m^2, weakest echo that is worth checking
+LINK = 0.8              # m, two pods may disagree this much about one fish
 MERGE = 0.6             # m; two fish closer than this are reported as one
-STRUCT_DB = -46.0
+STRUCT_DB = -51.9
 SMOOTH = 0.15
-UP = 1.5
 
 
 def _unit(u, v):
