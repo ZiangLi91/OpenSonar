@@ -1,5 +1,5 @@
 import { LINE_CF, SPOOL, release } from './core/physics.js';
-import { DIAL_MAX, flySmart } from './core/brake.js';
+import { DIAL_MAX, flySmart, planDial } from './core/brake.js';
 import { freshBelief } from './core/learn.js';
 import { Reel } from './core/reel.js';
 import { LURES, cast, makeGear, makeThrow, rng, speedFor } from './core/world.js';
@@ -98,6 +98,10 @@ function drawLearn() {
 // ---------- 控件 ----------
 function hint() {
   const b = mind().belief, p = model(Math.exp(b.logA.mean)), sd = Math.sqrt(b.logA.var), reach = flySmart(release(S.speed, S.angle * rad, H), p, S.wind, 0, sd).x;
+  if (S.mode === 'dial') {
+    const d = planDial(release(S.speed, S.angle * rad, H), p, S.wind, S.target, sd);
+    if (!d.reach) return $('hint').textContent = `档位再低就可能炸线，这样抛最远大约到 ${d.land.toFixed(0)} 米。出手再快一点，或者把靶子挪近。`;
+  }
   if (reach >= S.target * 1.05) return $('hint').textContent = `按现在对这颗饵的了解，这样抛大约能飞 ${reach.toFixed(0)} 米，够得着靶子，多出来的交给刹车。`;
   const need = speedFor(S.target * 1.15, p, S.angle * rad, H, S.wind, sd);
   $('hint').textContent = need < 35 ? `这样抛大约只能飞 ${reach.toFixed(0)} 米。刹车不能让饵飞得更远，出手要到每秒 ${Math.ceil(need)} 米左右。` : `这样抛大约只能飞 ${reach.toFixed(0)} 米。这颗饵很难抛到 ${S.target} 米，换重一点或风阻小的饵，或者把靶子挪近。`;
@@ -106,7 +110,7 @@ function controls() {
   $('modes').innerHTML = Object.entries(MODES).map(([k, v]) => `<label><input type="radio" name="mode" id="m-${k}" value="${k}" ${S.mode === k ? 'checked' : ''}>${v}</label>`).join('');
   $('knobs').innerHTML = `<label for="lure"><span>饵</span><output></output><select id="lure">${Object.entries(LURES).map(([k, l]) => `<option value="${k}" ${k === S.lure ? 'selected' : ''}>${l.name} ${l.m * 1000} 克</option>`).join('')}</select></label>`
     + KNOBS.map(([k, n, a, b, s, f]) => `<label for="${k}"><span>${n}</span><output id="${k}-o">${f(S[k])}</output><input type="range" id="${k}" min="${a}" max="${b}" step="${s}" value="${S[k]}"></label>`).join('');
-  $('modes').onchange = e => { S.mode = e.target.value; };
+  $('modes').onchange = e => { S.mode = e.target.value; hint(); };
   $('lure').onchange = e => { S.lure = e.target.value; S.log = []; shot = null; all(); };
   for (const [k, , , , , f] of KNOBS) $(k).oninput = e => {
     S[k] = +e.target.value; $(`${k}-o`).textContent = f(S[k]); hint();
@@ -126,12 +130,12 @@ $('five').onclick = () => { if (busy) return; for (let i = 0; i < 5; i++) throwO
 $('clear').onclick = () => { delete S.minds[S.lure]; S.log = []; shot = null; all(); };
 
 async function score() {
-  const d = await (await fetch('results/benchmark.json')).json(), at = (m, n) => d.summary.find(s => s.mode === m && s.learned === n);
+  const d = await (await fetch('results/benchmark.json')).json(), one = v => (Math.round(v * 10 + 1e-6) / 10).toFixed(1), at = (m, n) => d.summary.find(s => s.mode === m && s.learned === n);
   const rows = [['smart', '智能刹车，边飞边算'], ['dial', '定档刹车，抛前算好档位'], ['safe', '只防炸线，靠人控制力度']], max = at('safe', 5).median * 1.35;
   $('scoreTitle').textContent = `学过 5 竿后，智能刹车一半的抛投离靶子不到 ${(Math.ceil(at('smart', 5).median * 10) / 10).toFixed(1)} 米`;
   $('scoreNote').textContent = `${at('smart', 5).casts} 组没用来调参的模拟抛投，靶子 ${d.target_m[0]} 到 ${d.target_m[2]} 米，多数在 ${Math.round(d.target_m[1])} 米左右。下面是落点误差的中位数，越短越好。`;
-  $('score').innerHTML = rows.map(([m, n]) => `<div class="bar" title="九成在 ${at(m, 5).p90.toFixed(1)} 米以内"><span>${n}</span><div><s style="width:${at(m, 5).median / max * 85}%;background:${col(m)}"></s><b>${at(m, 5).median.toFixed(1)} 米</b></div></div>`).join('');
-  $('scoreMore').textContent = `九成的抛投：智能刹车在 ${at('smart', 5).p90.toFixed(1)} 米内，定档 ${at('dial', 5).p90.toFixed(1)} 米，靠人 ${at('safe', 5).p90.toFixed(1)} 米。前两种要求人多抛两成力，再由刹车收回来。这里假设人的力度每次差约 5%、角度差约 3°。学饵主要帮到定档刹车：没学过时误差中位数 ${at('dial', 0).median.toFixed(1)} 米，学 5 竿后 ${at('dial', 5).median.toFixed(1)} 米。智能刹车第一竿就有 ${at('smart', 0).median.toFixed(1)} 米，学了也没有更准。`;
+  $('score').innerHTML = rows.map(([m, n]) => `<div class="bar" title="九成在 ${one(at(m, 5).p90)} 米以内"><span>${n}</span><div><s style="width:${at(m, 5).median / max * 85}%;background:${col(m)}"></s><b>${one(at(m, 5).median)} 米</b></div></div>`).join('');
+  $('scoreMore').textContent = `九成的抛投：智能刹车在 ${one(at('smart', 5).p90)} 米内，定档 ${one(at('dial', 5).p90)} 米，靠人 ${one(at('safe', 5).p90)} 米。前两种由系统建议出手速度，多抛两成距离，再由刹车收回来。定档的中位数和靠人差不多，好处是抛偏很多的情况少一些。这里假设人完全懂这颗饵和风，力度每次差约 5%、角度差约 3°。学饵主要帮到定档刹车：没学过时误差中位数 ${one(at('dial', 0).median)} 米，学 5 竿后 ${one(at('dial', 5).median)} 米。智能刹车靠飞行中自己纠正，学饵前后是 ${one(at('smart', 0).median)} 米和 ${one(at('smart', 5).median)} 米。`;
 }
 
 function start(saved) {

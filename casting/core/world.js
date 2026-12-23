@@ -18,6 +18,7 @@ export const LURES = {
   popper: { name: '波爬', m: 0.012, CdA: 4.5e-4 },
   spinner: { name: '复合亮片', m: 0.014, CdA: 7.0e-4 },
 };
+const LAG = 2; // 刹车实际晚几拍（每拍 10 毫秒），假设值
 export const LIMIT = 0.4; // 线杯上松出超过这么多米，就算炸线，假设值
 
 /** 一套装备固定不变的偏差：线径读数、刹车力度、摩擦、线的风阻都和标称值不完全一样。 */
@@ -43,11 +44,12 @@ export function cast({ lure, gear, toss, wind, h, reel, R, keep = false }) {
   const spool = { ...SPOOL, rFull: SPOOL.rFull * gear.radius, rBarrel: SPOOL.rBarrel * gear.radius, friction: SPOOL.friction * gear.friction };
   const perCast = Math.exp(0.06 * R.n()), phase = R.u(), bow = 1 + Math.max(0, 0.02 + 0.015 * R.n()), sub = 5, dt = TICK / sub;
   const gustSd = 0.3 + 0.15 * Math.abs(wind);
-  let q = release(toss.v0, toss.theta, h), wob = R.n() * 0.1, gust = R.n() * gustSd, slack = 0, tau = 0, queue = [0, 0];
+  let q = release(toss.v0, toss.theta, h), wob = R.n() * 0.1, gust = R.n() * gustSd, slack = 0, tau = 0;
+  const queue = Array(LAG).fill(0);
   const path = [];
   while (q.y > 0 && q.t < 15) {
     queue.push(reel.onTick(Math.floor(q.phi * bow / (2 * Math.PI) * MAGNETS + phase)));
-    tau = queue.shift() * gear.brake; // 刹车晚 20 毫秒才起作用
+    tau = queue.shift() * gear.brake; // 刹车晚 LAG 拍才起作用
     if (keep) path.push({ t: q.t, x: q.x, y: q.y, vl: q.vl, v: Math.hypot(q.vx, q.vy), rpm: q.vl / SPOOL.rFull * 60 / (2 * Math.PI), F: tau / SPOOL.rFull, slack: q.L - q.s });
     wob += -wob * TICK / 0.15 + 0.1 * Math.sqrt(2 * TICK / 0.15) * R.n();
     gust += -gust * TICK / 0.5 + gustSd * Math.sqrt(2 * TICK / 0.5) * R.n();

@@ -7,7 +7,7 @@ import { TICK, forces, radiusAt, step } from './physics.js';
  */
 export function safeForce(q, p, w, sd = 0) {
   const f = forces(q, p, w, 0);
-  return Math.max(0, 1.35 * Math.exp(sd) * -f.Je * f.Fu / f.M) + 0.015;
+  return Math.max(0, 1.35 * Math.exp(sd) * -f.Je * f.Fu / f.M - f.K) + 0.015;
 }
 
 /** 智能刹车：不低于防炸线的下限；X 是为了落到靶子额外要的恒定刹车力。饵很慢时放开，免得半空拽停。 */
@@ -43,6 +43,13 @@ export function solveBrake(land, target, hi, n = 14) {
   if (land(hi) > target) return { value: hi, reach: true };
   for (let i = 0; i < n; i++) { const m = (lo + hi) / 2; if (land(m) > target) lo = m; else hi = m; }
   return { value: (lo + hi) / 2, reach: true };
+}
+/** 抛之前定档。q 是预计的出手状态。档位不能低于出手瞬间防炸线要的力，所以太远的靶子会够不着。 */
+export function planDial(q, p, w, target, sd = 0) {
+  const r = radiusAt(p.spool, 0), floor = Math.min(DIAL_MAX, safeForce(q, p, w, sd) * r * r / q.vl);
+  const land = c => fly(q, p, w, s => dialTorque(s, p, c)).x;
+  const s = solveBrake(c => land(floor + c), target, DIAL_MAX - floor), value = floor + s.value;
+  return { value, reach: s.reach, land: land(value) };
 }
 export const maxForce = p => p.spool.tauMax / p.spool.rFull;
 export const DIAL_MAX = 6e-6; // 档位 10 对应的磁刹系数 N·m·s，假设值

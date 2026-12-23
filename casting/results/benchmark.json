@@ -1,14 +1,14 @@
 {
  "note": "全部是模拟数据",
  "seeds": [
-  10001,
-  10240
+  30001,
+  30240
  ],
  "over": 1.2,
  "target_m": [
-  9.4,
-  22.3,
-  43.7
+  12.1,
+  22.4,
+  39.2
  ],
  "speed_mps": [
   18,
@@ -23,120 +23,168 @@
    "mode": "safe",
    "learned": 0,
    "casts": 240,
-   "median": 1.25,
-   "p90": 3.29,
-   "within1m": 0.42,
-   "within2m": 0.7,
-   "short2m": 0.15,
-   "bias": -0.02,
+   "median": 2.09,
+   "p90": 4.41,
+   "within1m": 0.27,
+   "within2m": 0.48,
+   "short2m": 0.51,
+   "bias": -2.14,
    "backlash": 0
   },
   {
    "mode": "safe",
    "learned": 1,
    "casts": 240,
-   "median": 1.22,
-   "p90": 3.33,
-   "within1m": 0.43,
-   "within2m": 0.72,
-   "short2m": 0.22,
-   "bias": -0.83,
-   "backlash": 0
-  },
-  {
-   "mode": "safe",
-   "learned": 3,
-   "casts": 240,
-   "median": 1.31,
-   "p90": 3.76,
-   "within1m": 0.39,
-   "within2m": 0.68,
-   "short2m": 0.26,
-   "bias": -0.96,
-   "backlash": 0
-  },
-  {
-   "mode": "safe",
-   "learned": 5,
-   "casts": 240,
-   "median": 1.32,
-   "p90": 3.16,
-   "within1m": 0.41,
-   "within2m": 0.73,
-   "short2m": 0.22,
-   "bias": -0.76,
-   "backlash": 0
-  },
-  {
-   "mode": "dial",
-   "learned": 0,
-   "casts": 240,
-   "median": 1.54,
-   "p90": 3.1,
-   "within1m": 0.31,
-   "within2m": 0.68,
-   "short2m": 0.23,
-   "bias": -0.56,
-   "backlash": 0
-  },
-  {
-   "mode": "dial",
-   "learned": 1,
-   "casts": 240,
-   "median": 1.08,
-   "p90": 2.76,
-   "within1m": 0.47,
-   "within2m": 0.8,
-   "short2m": 0.06,
-   "bias": 0.37,
-   "backlash": 0
-  },
-  {
-   "mode": "dial",
-   "learned": 3,
-   "casts": 240,
-   "median": 0.91,
-   "p90": 2.77,
-   "within1m": 0.56,
-   "within2m": 0.8,
-   "short2m": 0.07,
-   "bias": 0.17,
-   "backlash": 0
-  },
-  {
-   "mode": "dial",
-   "learned": 5,
-   "casts": 240,
-   "median": 0.98,
-   "p90": 2.26,
+   "median": 0.94,
+   "p90": 2.84,
    "within1m": 0.51,
-   "within2m": 0.86,
-   "short2m": 0.06,
-   "bias": 0.24,
+   "within2m": 0.77,
+   "short2m": 0.17,
+   "bias": -0.52,
+   "backlash": 0
+  },
+  {
+   "mode": "safe",
+   "learned": 3,
+   "casts": 240,
+   "median": 0.9,
+   "p90": 2.91,
+   "within1m": 0.53,
+   "within2m": 0.76,
+   "short2m": 0.16,
+   "bias": -0.42,
+   "backlash": 0
+  },
+  {
+   "mode": "safe",
+   "learned": 5,
+   "casts": 240,
+   "median": 0.95,
+   "p90": 2.86,
+   "within1m": 0.54,
+   "within2m": 0.78,
+   "short2m": 0.15,
+   "bias": -0.42,
+   "backlash": 0
+  },
+  {
+   "mode": "dial",
+   "learned": 0,
+   "casts": 240,
+   "median": 1.98,
+   "p90": 4.88,
+   "within1m": 0.28,
+   "within2m": 0.51,
+   "short2m": 0.41,
+   "bias": -1.51,
+   "backlash": 0
+  },
+  {
+   "mode": "dial",
+   "learned": 1,
+   "casts": 240,
+   "median": 1.07,
+   "p90": 2.63,
+   "within1m": 0.46,
+   "within2m": 0.8,
+   "short2m": 0.13,
+   "bias": -0.01,
+   "backlash": 0
+  },
+  {
+   "mode": "dial",
+   "learned": 3,
+   "casts": 240,
+   "median": 0.96,
+   "p90": 2.35,
+   "within1m": 0.52,
+   "within2m": 0.84,
+   "short2m": 0.1,
+   "bias": -0.01,
+   "backlash": 0
+  },
+  {
+   "mode": "dial",
+   "learned": 5,
+   "casts": 240,
+   "median": 1.01,
+   "p90": 2.42,
+   "within1m": 0.5,
+   "within2m": 0.85,
+   "short2m": 0.09,
+   "bias": 0.01,
+   "backlash": 0
+  },
+  {
+   "mode": "dialEdge",
+   "learned": 0,
+   "casts": 240,
+   "median": 2.2,
+   "p90": 5.05,
+   "within1m": 0.2,
+   "within2m": 0.46,
+   "short2m": 0.28,
+   "bias": 0.03,
+   "backlash": 0
+  },
+  {
+   "mode": "dialEdge",
+   "learned": 1,
+   "casts": 240,
+   "median": 1.13,
+   "p90": 3.1,
+   "within1m": 0.46,
+   "within2m": 0.75,
+   "short2m": 0.14,
+   "bias": -0.01,
+   "backlash": 0
+  },
+  {
+   "mode": "dialEdge",
+   "learned": 3,
+   "casts": 240,
+   "median": 0.95,
+   "p90": 2.89,
+   "within1m": 0.53,
+   "within2m": 0.81,
+   "short2m": 0.12,
+   "bias": -0.1,
+   "backlash": 0
+  },
+  {
+   "mode": "dialEdge",
+   "learned": 5,
+   "casts": 240,
+   "median": 0.97,
+   "p90": 2.62,
+   "within1m": 0.52,
+   "within2m": 0.81,
+   "short2m": 0.11,
+   "bias": -0.1,
    "backlash": 0
   },
   {
    "mode": "smart",
    "learned": 0,
    "casts": 240,
-   "median": 0.48,
-   "p90": 1.21,
-   "within1m": 0.83,
-   "within2m": 0.97,
-   "short2m": 0.02,
-   "bias": -0.43,
+   "median": 0.68,
+   "p90": 1.62,
+   "within1m": 0.71,
+   "within2m": 0.95,
+   "short2m": 0.04,
+   "bias": -0.69,
    "backlash": 0
   },
   {
    "mode": "smart",
    "learned": 1,
    "casts": 240,
-   "median": 0.58,
-   "p90": 1.29,
-   "within1m": 0.77,
-   "within2m": 0.97,
-   "short2m": 0.02,
-   "bias": -0.53,
+   "median": 0.59,
+   "p90": 1.22,
+   "within1m": 0.8,
+   "within2m": 0.99,
+   "short2m": 0.01,
+   "bias": -0.55,
    "backlash": 0
   },
   {
@@ -144,46 +192,46 @@
    "learned": 3,
    "casts": 240,
    "median": 0.58,
-   "p90": 1.36,
-   "within1m": 0.77,
-   "within2m": 0.98,
-   "short2m": 0.02,
-   "bias": -0.6,
+   "p90": 1.2,
+   "within1m": 0.81,
+   "within2m": 0.99,
+   "short2m": 0.01,
+   "bias": -0.54,
    "backlash": 0
   },
   {
    "mode": "smart",
    "learned": 5,
    "casts": 240,
-   "median": 0.61,
-   "p90": 1.35,
-   "within1m": 0.8,
-   "within2m": 0.97,
-   "short2m": 0.03,
-   "bias": -0.59,
+   "median": 0.58,
+   "p90": 1.19,
+   "within1m": 0.82,
+   "within2m": 0.99,
+   "short2m": 0.01,
+   "bias": -0.54,
    "backlash": 0
   }
  ],
  "dragErr": [
   {
    "learned": 0,
-   "median": 0.376,
-   "p90": 0.764
+   "median": 0.364,
+   "p90": 0.674
   },
   {
    "learned": 1,
-   "median": 0.15,
-   "p90": 0.539
+   "median": 0.147,
+   "p90": 0.38
   },
   {
    "learned": 3,
-   "median": 0.136,
-   "p90": 0.401
+   "median": 0.11,
+   "p90": 0.285
   },
   {
    "learned": 5,
-   "median": 0.136,
-   "p90": 0.389
+   "median": 0.102,
+   "p90": 0.28
   }
  ]
 }

@@ -38,23 +38,28 @@ export const release = (v0, theta, h) => ({
 
 /**
  * 受力。p: { m, CdA, lineCf, spool }，w: 沿 x 的风（顺风为正），tau: 刹车力矩。
+ * 鱼线只算顺着自己方向的空气摩擦；K 是线层变薄带来的一项：转速不变时，半径变小，出线也会变慢。
  * 线绷紧时，饵和线杯沿飞行方向一起减速；算出的张力小于 0，说明线杯转得比饵快，线要松。
  */
 export function forces(q, p, w, tau) {
   const { spool: S } = p, v = Math.hypot(q.vx, q.vy) || 1e-9, ux = q.vx / v, uy = q.vy / v;
   const rx = q.vx - w, vr = Math.hypot(rx, q.vy), k = 0.5 * AIR * p.CdA;
-  const line = 0.5 * AIR * p.lineCf * Math.PI * S.lineD * q.L * v * v;
+  const along = v - w * ux, line = 0.5 * AIR * p.lineCf * Math.PI * S.lineD * q.L * along * Math.abs(along);
   const Fx = -k * vr * rx - line * ux, Fy = -k * vr * q.vy - p.m * G - line * uy;
   const r = radiusAt(S, q.L), Je = inertiaAt(S, q.L) / (r * r), M = p.m + S.lineMu * q.L;
   const B = (tau + S.friction) / r, Fu = Fx * ux + Fy * uy;
-  return { ux, uy, v, Fx, Fy, Fu, r, Je, M, B };
+  const thin = layerC(S) * (q.taut ? v : q.vl) ** 2 / (2 * r * r), K = Je * thin;
+  return { ux, uy, v, Fx, Fy, Fu, r, Je, M, B, K, thin };
 }
 
 /** 走一步 dt（中点法）。返回新状态。 */
 export function step(q, p, w, tau, dt) {
-  const half = advance(q, q, p, w, tau, dt / 2), n = advance(q, half, p, w, tau, dt);
+  let n = advance(q, advance(q, q, p, w, tau, dt / 2), p, w, tau, dt);
+  if (n.taut && n.T < 0) { // 线推不动饵：这一步改按松线重算
+    q = { ...q, taut: false };
+    n = advance(q, advance(q, q, p, w, tau, dt / 2), p, w, tau, dt);
+  }
   if (n.taut) {
-    if (n.T < 0) n.taut = false;
     n.L = n.s; n.vl = Math.hypot(n.vx, n.vy);
   } else {
     const v = Math.hypot(n.vx, n.vy);
@@ -70,14 +75,14 @@ function advance(q, at, p, w, tau, dt) {
   const f = forces(at, p, w, tau), n = { ...q, t: q.t + dt };
   let ax, ay, al;
   if (q.taut) {
-    const a = (f.Fu - f.B) / (f.M + f.Je);
-    n.T = f.B + f.Je * a;
+    const a = (f.Fu - f.B - f.K) / (f.M + f.Je);
+    n.T = f.B + f.K + f.Je * a;
     ax = a * f.ux + (f.Fx - f.Fu * f.ux) / p.m; ay = a * f.uy + (f.Fy - f.Fu * f.uy) / p.m; al = a;
   } else {
     n.T = 0;
     ax = f.Fu / f.M * f.ux + (f.Fx - f.Fu * f.ux) / p.m;
     ay = f.Fu / f.M * f.uy + (f.Fy - f.Fu * f.uy) / p.m;
-    al = -f.B / f.Je;
+    al = -f.B / f.Je - f.thin;
   }
   n.vx = q.vx + ax * dt; n.vy = q.vy + ay * dt;
   n.x = q.x + at.vx * dt; n.y = q.y + at.vy * dt;
